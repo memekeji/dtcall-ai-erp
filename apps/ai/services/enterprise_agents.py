@@ -1785,11 +1785,16 @@ class EnterpriseAgentService:
         from apps.ai.services.query_service import query_service
         from apps.customer.crm.permissions import customer_scope
         from apps.contract.models import Contract
+        from apps.production.access import production_bom_scope, production_plan_scope, production_task_scope
         sources = {
             'customer_profile_analysis': ('customer_id', Customer, 'customer_list', lambda queryset, user: customer_scope(user, queryset)),
             'project_risk_analysis': ('project_id', Project, 'project_list', query_service._filter_project_queryset),
             'contract_quick_review': ('contract_id', Contract, 'contract_list', query_service._filter_contract_queryset),
-            'production_plan_analysis': ('plan_id', ProductionPlan, 'production_plan_list', None),
+            'production_plan_analysis': (
+                'plan_id', ProductionPlan, 'production_plan_list',
+                lambda queryset, current_user: production_plan_scope(
+                    current_user, queryset=queryset),
+            ),
         }
         refs = []
         evidence = {'as_of': timezone.now().isoformat(), 'request': params, 'sections': {}, 'permissions': []}
@@ -1830,13 +1835,14 @@ class EnterpriseAgentService:
                 evidence['object'] = queryset.filter(pk=instance.pk).values().get()
                 if query_service.check_permission(user, 'production_task_list'):
                     evidence['permissions'].append('production_task_list')
-                    tasks = ProductionTask.objects.filter(plan=instance)
+                    tasks = production_task_scope(user).filter(plan=instance)
                     evidence['sections']['tasks'] = {'total': tasks.count(), 'items': list(tasks.values()[:100])}
                 if instance.product_id and query_service.check_permission(user, 'bom_list'):
                     evidence['permissions'].append('bom_list')
                     from apps.inventory.models import Inventory
                     from apps.production.models import BOMItem
-                    materials = BOMItem.objects.filter(bom__product_id=instance.product_id)
+                    visible_boms = production_bom_scope(user).filter(product_id=instance.product_id)
+                    materials = BOMItem.objects.filter(bom__in=visible_boms)
                     evidence['sections']['bom_materials'] = list(materials.values('material_code', 'quantity', 'unit', 'unit_cost')[:100])
                     if query_service.check_permission(user, 'inventory_list'):
                         evidence['permissions'].append('inventory_list')
@@ -1991,7 +1997,9 @@ class EnterpriseAgentService:
         if provider == 'projects':
             return self._safe_option_queryset(query_service._filter_project_queryset(Project.objects.all(), user).order_by('-id')[:50], label_field='name')
         if provider == 'production_plans':
-            return self._safe_option_queryset(ProductionPlan.objects.order_by('-id')[:50], label_field='name')
+            from apps.production.access import production_plan_scope
+            return self._safe_option_queryset(
+                production_plan_scope(user).order_by('-id')[:50], label_field='name')
         if provider == 'inventory_items':
             return self._safe_option_queryset(InventoryItem.objects.order_by('code')[:60], label_field='name', extra_field='code')
         if provider == 'contracts':

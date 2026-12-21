@@ -8,6 +8,7 @@ from django.shortcuts import get_object_or_404, render
 from django.views.generic import TemplateView
 
 from .models import Project, ProjectRiskAnalysis, Task, WorkHour
+from apps.customer.crm.permissions import authorized_department_ids
 from .risk_analysis import (
     get_action_display,
     get_risk_level_display,
@@ -33,8 +34,9 @@ def _get_accessible_projects(user):
         Q(manager=user) |
         Q(members=user)
     )
-    if hasattr(user, 'did') and user.did:
-        permission_q |= Q(department_id=user.did)
+    department_ids = authorized_department_ids(user)
+    if department_ids:
+        permission_q |= Q(department_id__in=department_ids)
     return queryset.filter(permission_q).distinct()
 
 
@@ -43,8 +45,9 @@ def has_permission(user, project):
         return True
 
     user_has_dept_permission = False
-    if project.department and hasattr(user, 'did') and user.did:
-        user_has_dept_permission = project.department.id == user.did
+    department_ids = authorized_department_ids(user)
+    if project.department_id and department_ids:
+        user_has_dept_permission = project.department_id in department_ids
 
     return (
         project.creator == user or

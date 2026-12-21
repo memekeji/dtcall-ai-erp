@@ -92,13 +92,18 @@ class ShareableContentView(views.APIView):
         """获取可分享内容"""
         module = request.query_params.get('module', '')
         keyword = request.query_params.get('search', '')
-        page_size = int(request.query_params.get('page_size', 50))
+        try:
+            page_size = max(1, min(int(request.query_params.get('page_size', 50)), 100))
+        except (TypeError, ValueError):
+            return Response({'error': '无效的分页大小'}, status=400)
         
         if not module:
             return Response({'error': '缺少module参数'}, status=400)
         
         user = request.user
-        permission = self.module_permissions[module]
+        permission = self.module_permissions.get(module)
+        if not permission:
+            return Response({'error': '不支持的业务模块'}, status=400)
         if not user.is_superuser and not user.has_perm(permission):
             raise PermissionDenied('您没有权限查看该模块内容')
         
@@ -213,15 +218,9 @@ class ShareableContentView(views.APIView):
     def _get_customers(self, user, keyword, page_size):
         """获取客户列表"""
         try:
-            from apps.customer.models import Customer
-            
-            # 根据权限获取客户:管理员看所有,普通用户看自己负责的
-            if user.is_superuser:
-                customers = Customer.objects.all()
-            else:
-                customers = Customer.objects.filter(
-                    Q(principal=user) | Q(admin_id=user.id)
-                ).distinct()
+            from apps.customer.crm.permissions import customer_scope
+
+            customers = customer_scope(user)
             
             if keyword:
                 customers = customers.filter(Q(name__icontains=keyword))
@@ -253,15 +252,9 @@ class ShareableContentView(views.APIView):
     def _get_contracts(self, user, keyword, page_size):
         """获取合同列表"""
         try:
-            from apps.customer.models import CustomerContract
-            
-            # 根据权限获取合同:管理员看所有,普通用户看自己参与的
-            if user.is_superuser:
-                contracts = CustomerContract.objects.all()
-            else:
-                contracts = CustomerContract.objects.filter(
-                    Q(create_user=user)
-                ).distinct()
+            from apps.customer.crm.permissions import customer_contract_scope
+
+            contracts = customer_contract_scope(user)
             
             if keyword:
                 contracts = contracts.filter(
@@ -342,15 +335,9 @@ class ShareableContentView(views.APIView):
     def _get_tasks(self, user, keyword, page_size):
         """获取任务列表"""
         try:
-            from apps.project.models import Task
-            
-            # 根据权限获取任务:管理员看所有,普通用户看自己的任务
-            if user.is_superuser:
-                tasks = Task.objects.all()
-            else:
-                tasks = Task.objects.filter(
-                    Q(assignee=user) | Q(creator=user)
-                ).distinct()
+            from apps.task.views import visible_tasks
+
+            tasks = visible_tasks(user).select_related('project')
             
             if keyword:
                 tasks = tasks.filter(
@@ -424,31 +411,25 @@ class ShareableContentView(views.APIView):
     def _get_productions(self, user, keyword, page_size):
         """获取生产计划列表"""
         try:
-            from apps.production.models import BOM, ProcessRoute, ProductionPlan, ProductionTask
+            from apps.production.access import production_plan_scope, production_task_scope
+            from apps.production.models import BOM, ProcessRoute
             
             # 根据权限获取生产计划:管理员看所有,普通用户看自己负责的
-            if user.is_superuser:
-                plans = ProductionPlan.objects.all()
-            else:
-                plans = ProductionPlan.objects.filter(
-                    Q(manager=user) | Q(creator=user)
-                ).distinct()
+            plans = production_plan_scope(user)
             
             if keyword:
                 plans = plans.filter(Q(name__icontains=keyword) | Q(code__icontains=keyword))
             
             plans = list(plans.order_by('-create_time')[:page_size])
 
-            if user.is_superuser:
-                tasks = ProductionTask.objects.select_related('plan').all()
-                routes = ProcessRoute.objects.all()
-                boms = BOM.objects.all()
-            else:
-                tasks = ProductionTask.objects.select_related('plan').filter(
-                    Q(assignee=user) | Q(creator=user) | Q(plan__manager=user)
-                ).distinct()
-                routes = ProcessRoute.objects.filter(creator=user)
-                boms = BOM.objects.filter(creator=user)
+            tasks = production_task_scope(user).select_related('plan')
+            routes = ProcessRoute.objects.all()
+            boms = BOM.objects.all()
+            if not user.is_superuser:
+                if not user.has_perm('user.view_production_task'):
+                    tasks = tasks.none()
+                routes = routes.filter(creator=user) if user.has_perm('user.view_process') else routes.none()
+                boms = boms.filter(creator=user) if user.has_perm('user.view_bom') else boms.none()
 
             if keyword:
                 tasks = tasks.filter(Q(name__icontains=keyword) | Q(code__icontains=keyword))

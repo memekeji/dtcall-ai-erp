@@ -9105,6 +9105,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             unit='件',
             plan_start_date=date.today(),
             plan_end_date=date.today(),
+              manager=user,
+              creator=user,
         )
         today_start = timezone.now()
         tomorrow_start = today_start + timedelta(days=1)
@@ -9118,6 +9120,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             plan_start_time=today_start,
             plan_end_time=today_start + timedelta(hours=2),
             status=2,
+            assignee=user,
+            creator=user,
         )
         ProductionTask.objects.create(
             plan=plan,
@@ -9128,6 +9132,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             plan_start_time=tomorrow_start,
             plan_end_time=tomorrow_start + timedelta(hours=2),
             status=2,
+            assignee=user,
+            creator=user,
         )
 
         result = QueryService().handle_production_task_list({'time_range': 'today'}, user)
@@ -9150,6 +9156,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             unit='件',
             plan_start_date=date.today(),
             plan_end_date=date.today(),
+            manager=user,
+            creator=user,
         )
         now = timezone.now()
 
@@ -9162,6 +9170,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             plan_start_time=now,
             plan_end_time=now + timedelta(hours=2),
             status=4,
+            assignee=user,
+            creator=user,
         )
         ProductionTask.objects.create(
             plan=plan,
@@ -9172,6 +9182,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             plan_start_time=now,
             plan_end_time=now + timedelta(hours=2),
             status=3,
+            assignee=user,
+            creator=user,
         )
 
         result = QueryService().handle_production_task_list({'status': 'paused'}, user)
@@ -9195,6 +9207,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             plan_start_date=date.today(),
             plan_end_date=date.today(),
             status=4,
+            manager=user,
+            creator=user,
         )
         ProductionPlan.objects.create(
             name='执行中计划',
@@ -9204,6 +9218,8 @@ class AIQueryServiceProductionScopeTests(TestCase):
             plan_start_date=date.today(),
             plan_end_date=date.today(),
             status=3,
+            manager=user,
+            creator=user,
         )
 
         result = QueryService().handle_production_plan_list({'status': 'completed'}, user)
@@ -9218,9 +9234,10 @@ class AIQueryServiceProductionScopeTests(TestCase):
 
         User = get_user_model()
         user = User.objects.create_user(username='production-equipment-user')
+        outsider = User.objects.create_user(username='production-equipment-outsider')
 
-        Equipment.objects.create(name='维修机台', code='EQ-MAINT', status=2)
-        Equipment.objects.create(name='正常机台', code='EQ-NORMAL', status=1)
+        Equipment.objects.create(name='维修机台', code='EQ-MAINT', status=2, creator=user)
+        Equipment.objects.create(name='正常机台', code='EQ-NORMAL', status=1, creator=outsider)
 
         result = QueryService().handle_production_equipment_list({'status': 'maintenance'}, user)
         names = {item['name'] for item in result['items']}
@@ -14579,9 +14596,10 @@ class BusinessAIEndpointResponseTests(SimpleTestCase):
         plan = SimpleNamespace(id=9, name='六月生产计划', plan_start_date=None, plan_end_date=None)
         task = SimpleNamespace(name='装配任务', status=1)
 
-        with patch('apps.production.ai_views.ProductionPlan.objects.get', return_value=plan), \
-                patch('apps.production.ai_views.ProductionTask.objects.filter', return_value=[task]), \
+        with patch('apps.production.ai_views.get_object_or_404', return_value=plan), \
+                patch('apps.production.ai_views.production_task_scope') as task_scope, \
                 patch('apps.production.ai_views.default_production_analysis_tool.optimize_plan') as optimize:
+            task_scope.return_value.filter.return_value = [task]
             optimize.return_value = {
                 'analysis': '装配任务存在产能瓶颈。',
                 'risk_level': 'medium',

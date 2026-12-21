@@ -47,6 +47,43 @@ from apps.production.services.monitoring_service import RealTimeDataManager
 
 
 class ProductionMaterialFlowTests(TestCase):
+    def test_production_plan_and_task_scopes_enforce_owner_department_and_assignment(self):
+        from django.contrib.auth import get_user_model
+        from apps.production.access import production_plan_scope, production_task_scope
+
+        User = get_user_model()
+        owner = User.objects.create_user(username='scope_owner', status=1)
+        assigned = User.objects.create_user(username='scope_assigned', status=1)
+        outsider = User.objects.create_user(username='scope_outsider', status=1)
+        visible_department = Department.objects.create(name='可见部', code='SCP-01')
+        hidden_department = Department.objects.create(name='不可见部', code='SCP-02')
+        owner.auth_dids = str(visible_department.pk)
+        owner.save(update_fields=['auth_dids'])
+        visible_plan = ProductionPlan.objects.create(name='部门可见', code='SCP-PLAN-1',
+            quantity=Decimal('1'), unit='件',
+            plan_start_date=timezone.now().date(), plan_end_date=(timezone.now() + timedelta(days=1)).date(),
+            department=visible_department, manager=assigned, creator=assigned)
+        hidden_plan = ProductionPlan.objects.create(name='部门不可见', code='SCP-PLAN-2',
+            quantity=Decimal('1'), unit='件', plan_start_date=timezone.now().date(),
+            plan_end_date=(timezone.now() + timedelta(days=1)).date(), department=hidden_department,
+            manager=assigned, creator=assigned)
+        assigned_plan = ProductionPlan.objects.create(name='负责人可见', code='SCP-PLAN-3',
+            quantity=Decimal('1'), unit='件', plan_start_date=timezone.now().date(),
+            plan_end_date=(timezone.now() + timedelta(days=1)).date(), department=hidden_department,
+            manager=owner, creator=assigned)
+        procedure = ProductionProcedure.objects.create(name='范围工序', code='SCP-PROC-1')
+        visible_task = ProductionTask.objects.create(plan=hidden_plan, name='指派任务', code='SCP-TASK-1',
+            procedure=procedure,
+            quantity=Decimal('1'), plan_start_time=timezone.now(), plan_end_time=timezone.now() + timedelta(hours=1),
+            assignee=owner, creator=assigned)
+
+        self.assertEqual(set(production_plan_scope(owner).values_list('pk', flat=True)),
+                         {visible_plan.pk, assigned_plan.pk})
+        self.assertEqual(set(production_plan_scope(owner, write=True).values_list('pk', flat=True)),
+                         {assigned_plan.pk})
+        self.assertEqual(set(production_task_scope(owner).values_list('pk', flat=True)), {visible_task.pk})
+        self.assertFalse(production_plan_scope(outsider).exists())
+
     def test_stock_document_forms_do_not_accept_posted_status_or_totals(self):
         from apps.production.forms import MaterialIssueForm, MaterialReturnForm, MaterialScrapForm, ProductReceiptForm
 
@@ -671,10 +708,15 @@ class ProductionMaterialFlowTests(TestCase):
 
     def test_alert_api_filters_by_severity_and_time_range(self):
         manager = RealTimeDataManager()
+        equipment = Equipment.objects.create(
+            name='告警设备',
+            code='EQ-ALERT-001',
+            creator=self.user,
+        )
         manager.active_alerts = [
             {
                 'id': 'alert-high',
-                'equipment_id': 1,
+                'equipment_id': equipment.pk,
                 'rule_id': 'quality_issue',
                 'name': '高优先级告警',
                 'message': '测试异常',
@@ -684,7 +726,7 @@ class ProductionMaterialFlowTests(TestCase):
             },
             {
                 'id': 'alert-low-old',
-                'equipment_id': 1,
+                'equipment_id': equipment.pk,
                 'rule_id': 'equipment_maintenance',
                 'name': '低优先级告警',
                 'message': '历史提醒',

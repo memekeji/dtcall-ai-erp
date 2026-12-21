@@ -1708,7 +1708,7 @@ class ConversationCardActionTests(TestCase):
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.data['url'], expected_url)
 
-    def test_card_view_action_honors_explicit_metadata_url(self):
+    def test_card_view_action_uses_native_url_for_item_type(self):
         response = self.client.post(
             '/message/card/action/',
             {
@@ -1716,7 +1716,8 @@ class ConversationCardActionTests(TestCase):
                 'module': 'finance',
                 'item_id': 9,
                 'metadata': {
-                    'url': '/finance/invoice/view/9/'
+                    'item_type': 'invoice',
+                    'url': '/finance/expense/view/123/'
                 }
             },
             format='json',
@@ -1724,6 +1725,29 @@ class ConversationCardActionTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['url'], '/finance/invoice/view/9/')
+
+    def test_customer_follow_respects_grant_and_revocation(self):
+        from unittest.mock import patch
+
+        from apps.customer.models import Customer, FollowRecord
+        from apps.message.card_views import CardActionView
+        from rest_framework.test import APIRequestFactory, force_authenticate
+
+        customer = Customer.objects.create(name='Customer', belong_uid=self.owner.pk)
+        self.member.is_superuser = False
+        factory = APIRequestFactory()
+        for share_ids, allowed in (('', False), (str(self.member.pk), True), ('', False)):
+            with self.subTest(share_ids=share_ids):
+                customer.share_ids = share_ids
+                customer.save(update_fields=['share_ids'])
+                request = factory.post('/message/card/action/', {
+                    'action': 'follow', 'module': 'customer', 'item_id': customer.pk, 'content': 'Follow up',
+                }, format='json')
+                force_authenticate(request, self.member)
+                with patch.object(self.member, 'has_perm', return_value=True):
+                    response = CardActionView.as_view()(request)
+                self.assertEqual(response.data['success'], allowed)
+        self.assertEqual(FollowRecord.objects.filter(customer=customer, follow_user=self.member).count(), 1)
 
     def test_card_view_action_uses_item_type_specific_urls(self):
         payloads = [

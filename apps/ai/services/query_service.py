@@ -5499,8 +5499,8 @@ class QueryService:
     def handle_production_plan_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产计划数量查询"""
-        from apps.production.models import ProductionPlan
-        queryset = self._apply_production_plan_filters(ProductionPlan.objects.all(), entities)
+        from apps.production.access import production_plan_scope
+        queryset = self._apply_production_plan_filters(production_plan_scope(user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5510,8 +5510,8 @@ class QueryService:
     def handle_production_plan_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产计划列表查询"""
-        from apps.production.models import ProductionPlan
-        queryset = self._apply_production_plan_filters(ProductionPlan.objects.all(), entities)
+        from apps.production.access import production_plan_scope
+        queryset = self._apply_production_plan_filters(production_plan_scope(user).select_related('product'), entities)
         plans = queryset[self._page_slice(entities)]
         plan_list = [{
             'id': plan.id,
@@ -5530,8 +5530,8 @@ class QueryService:
     def handle_production_task_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产任务数量查询"""
-        from apps.production.models import ProductionTask
-        queryset = self._apply_production_task_filters(ProductionTask.objects.all(), entities)
+        from apps.production.access import production_task_scope
+        queryset = self._apply_production_task_filters(production_task_scope(user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5541,9 +5541,9 @@ class QueryService:
     def handle_production_task_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产任务列表查询"""
-        from apps.production.models import ProductionTask
+        from apps.production.access import production_task_scope
         queryset = self._apply_production_task_filters(
-            ProductionTask.objects.select_related('procedure').all(),
+            production_task_scope(user).select_related('procedure'),
             entities,
         )
         tasks = queryset[self._page_slice(entities)]
@@ -5565,8 +5565,10 @@ class QueryService:
     def handle_production_equipment_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产设备数量查询"""
+        from apps.production.access import production_record_scope
         from apps.production.models import Equipment
-        queryset = self._apply_production_equipment_filters(Equipment.objects.all(), entities)
+        queryset = self._apply_production_equipment_filters(
+            production_record_scope(user, Equipment), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5576,8 +5578,12 @@ class QueryService:
     def handle_production_equipment_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产设备列表查询"""
+        from apps.production.access import production_record_scope
         from apps.production.models import Equipment
-        queryset = self._apply_production_equipment_filters(Equipment.objects.all(), entities)
+        queryset = self._apply_production_equipment_filters(
+            production_record_scope(user, Equipment).select_related('department'),
+            entities,
+        )
         equipments = queryset[self._page_slice(entities)]
         equipment_list = [{
             'id': equipment.id,
@@ -5596,8 +5602,9 @@ class QueryService:
     def handle_production_procedure_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产工序数量查询"""
+        from apps.production.access import production_record_scope
         from apps.production.models import ProductionProcedure
-        count = ProductionProcedure.objects.count()
+        count = production_record_scope(user, ProductionProcedure).count()
         return {
             'type': 'count',
             'value': count,
@@ -5607,8 +5614,10 @@ class QueryService:
     def handle_production_procedure_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理生产工序列表查询"""
+        from apps.production.access import production_record_scope
         from apps.production.models import ProductionProcedure
-        procedures = ProductionProcedure.objects.all()[self._page_slice(entities)]
+        queryset = production_record_scope(user, ProductionProcedure).select_related('department')
+        procedures = queryset[self._page_slice(entities)]
         procedure_list = [{
             'id': procedure.id,
             'code': procedure.code,
@@ -5619,7 +5628,7 @@ class QueryService:
         return {
             'type': 'list',
             'items': procedure_list,
-            'total': ProductionProcedure.objects.count(),
+            'total': queryset.count(),
             'data_type': 'production_procedure'
         }
 
@@ -5772,9 +5781,10 @@ class QueryService:
 
     def handle_process_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_route_scope
         from apps.production.models import ProcessRoute
 
-        queryset = self._apply_process_filters(ProcessRoute.objects.all(), entities)
+        queryset = self._apply_process_filters(production_route_scope(user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5784,9 +5794,11 @@ class QueryService:
 
     def handle_process_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_route_scope
         from apps.production.models import ProcessRoute
 
-        queryset = self._apply_process_filters(ProcessRoute.objects.select_related('product').all(), entities)
+        queryset = self._apply_process_filters(
+            production_route_scope(user).select_related('product'), entities)
         items = [{
             'id': item.id,
             'name': item.name,
@@ -5804,9 +5816,13 @@ class QueryService:
 
     def handle_quality_check_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_record_scope
         from apps.production.models import QualityCheck
 
-        queryset = self._apply_quality_check_filters(QualityCheck.objects.select_related('task').all(), entities)
+        queryset = self._apply_quality_check_filters(
+            production_record_scope(user, QualityCheck).select_related('task'),
+            entities,
+        )
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5816,10 +5832,11 @@ class QueryService:
 
     def handle_quality_check_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_record_scope
         from apps.production.models import QualityCheck
 
         queryset = self._apply_quality_check_filters(
-            QualityCheck.objects.select_related('task', 'created_by').all(),
+            production_record_scope(user, QualityCheck).select_related('task', 'created_by'),
             entities,
         )
         items = [{
@@ -5839,10 +5856,11 @@ class QueryService:
 
     def handle_datacollection_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_record_scope
         from apps.production.models import DataCollection
 
         queryset = self._apply_datacollection_filters(
-            DataCollection.objects.select_related('task', 'equipment').all(),
+            production_record_scope(user, DataCollection).select_related('task', 'equipment'),
             entities,
         )
         return {
@@ -5854,10 +5872,12 @@ class QueryService:
 
     def handle_datacollection_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.production.access import production_record_scope
         from apps.production.models import DataCollection
 
         queryset = self._apply_datacollection_filters(
-            DataCollection.objects.select_related('task', 'equipment', 'created_by').all(),
+            production_record_scope(user, DataCollection).select_related(
+                'task', 'equipment', 'created_by'),
             entities,
         )
         items = [{

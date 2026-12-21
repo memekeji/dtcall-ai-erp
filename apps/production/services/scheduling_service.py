@@ -101,9 +101,18 @@ class SchedulingOptimizerService:
     4. 混合策略（综合考虑交期、优先级、设备利用率）
     """
 
-    def __init__(self):
+    def __init__(self, user=None):
         self.constraints = SchedulingConstraint()
         self.logger = logging.getLogger(__name__)
+        self.user = user
+
+    def _scoped(self, model, queryset=None):
+        if queryset is None:
+            queryset = model.objects.all()
+        if self.user is None:
+            return queryset
+        from apps.production.access import production_record_scope
+        return production_record_scope(self.user, model, queryset)
 
     def optimize_schedule(self, plans: List[ProductionPlan] = None,
                           start_date: datetime = None,
@@ -192,7 +201,10 @@ class SchedulingOptimizerService:
         if end_date:
             query &= Q(plan_start_time__lte=end_date)
 
-        tasks = ProductionTask.objects.filter(query).select_related(
+        tasks = self._scoped(
+            ProductionTask,
+            ProductionTask.objects.filter(query),
+        ).select_related(
             'plan', 'procedure', 'equipment', 'assignee'
         ).order_by('plan_start_time')
 
@@ -200,8 +212,9 @@ class SchedulingOptimizerService:
 
     def _get_available_equipment(self) -> List[Equipment]:
         """获取可用设备列表"""
-        return list(Equipment.objects.filter(
-            status__in=[1]  # 正常状态
+        return list(self._scoped(
+            Equipment,
+            Equipment.objects.filter(status__in=[1]),
         ).select_related('department'))
 
     def _get_available_resources(self) -> Dict[str, Any]:
@@ -212,7 +225,7 @@ class SchedulingOptimizerService:
             'work_centers': {},        # 工作中心
         }
 
-        equipment_list = Equipment.objects.filter(status=1)
+        equipment_list = self._scoped(Equipment, Equipment.objects.filter(status=1))
         for eq in equipment_list:
             resources['equipment_capacity'][eq.id] = {
                 'name': eq.name,
@@ -403,12 +416,12 @@ class SchedulingOptimizerService:
     def _check_equipment_available(self, equipment: Equipment,
                                    start_time: datetime) -> bool:
         """检查设备在指定时间是否可用"""
-        overlapping = ProductionTask.objects.filter(
+        overlapping = self._scoped(ProductionTask, ProductionTask.objects.filter(
             equipment=equipment,
             status__in=[2],  # 进行中
             plan_start_time__lte=start_time,
             plan_end_time__gte=start_time
-        ).exists()
+        )).exists()
 
         return not overlapping
 
@@ -419,12 +432,12 @@ class SchedulingOptimizerService:
             hour=0, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1)
 
-        task_count = ProductionTask.objects.filter(
+        task_count = self._scoped(ProductionTask, ProductionTask.objects.filter(
             equipment=equipment,
             status__in=[1, 2],
             plan_start_time__gte=day_start,
             plan_start_time__lt=day_end
-        ).count()
+        )).count()
 
         return 1.0 / (task_count + 1)
 
@@ -503,11 +516,11 @@ class SchedulingOptimizerService:
 
         equipment_usage = defaultdict(list)
 
-        tasks = ProductionTask.objects.filter(
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
             status__in=[1, 2, 3],
             plan_start_time__gte=start_date,
             plan_start_time__lte=end_date
-        ).select_related('equipment', 'procedure')
+        )).select_related('equipment', 'procedure')
 
         for task in tasks:
             if task.equipment:
@@ -515,7 +528,7 @@ class SchedulingOptimizerService:
 
         equipment_load = []
         for eq_id, tasks_list in equipment_usage.items():
-            eq = Equipment.objects.filter(id=eq_id).first()
+            eq = self._scoped(Equipment, Equipment.objects.filter(id=eq_id)).first()
             if eq:
                 total_hours = sum(
                     self._estimate_duration(task, eq)
@@ -543,7 +556,10 @@ class SchedulingOptimizerService:
 
         procedure_load = []
         for proc_id, tasks_list in procedure_usage.items():
-            proc = ProductionProcedure.objects.filter(id=proc_id).first()
+            proc = self._scoped(
+                ProductionProcedure,
+                ProductionProcedure.objects.filter(id=proc_id),
+            ).first()
             if proc:
                 procedure_load.append({
                     'procedure_id': proc_id,
@@ -593,8 +609,8 @@ class SchedulingOptimizerService:
 
         for task in tasks:
             duration = self._estimate_duration(
-                task, task.equipment or Equipment.objects.filter(
-                    status=1).first())
+                task, task.equipment or self._scoped(
+                    Equipment, Equipment.objects.filter(status=1)).first())
             end_date = current_date + timedelta(hours=duration)
 
             simulation['tasks'].append({
@@ -749,7 +765,8 @@ class DeliveryPredictionService:
 
     def _get_historical_delivery_data(self) -> Dict[str, Any]:
         """获取历史交期达成数据"""
-        completed_plans = ProductionPlan.objects.filter(status=4)  # 已完成
+        completed_plans = self._scoped(
+            ProductionPlan, ProductionPlan.objects.filter(status=4))
 
         total_plans = completed_plans.count()
         on_time_plans = 0

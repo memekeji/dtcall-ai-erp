@@ -200,20 +200,31 @@ class EquipmentMonitorService:
     提供设备状态监控、实时数据采集、异常告警等功能
     """
 
-    def __init__(self):
+    def __init__(self, user=None):
         self.data_manager = RealTimeDataManager()
         self.logger = logging.getLogger(__name__)
+        self.user = user
+
+    def _scoped(self, model, queryset=None):
+        if queryset is None:
+            queryset = model.objects.all()
+        if self.user is None:
+            return queryset
+        from apps.production.access import production_record_scope
+        return production_record_scope(self.user, model, queryset)
 
     def get_equipment_status(self, equipment_id: int) -> Dict[str, Any]:
         """获取设备实时状态"""
-        equipment = Equipment.objects.select_related(
+        equipment = self._scoped(
+            Equipment,
+            Equipment.objects.select_related(
             'department', 'responsible_person').get(
-            id=equipment_id)
+            id=equipment_id))
 
-        current_task = ProductionTask.objects.filter(
+        current_task = self._scoped(ProductionTask, ProductionTask.objects.filter(
             equipment=equipment,
             status=2
-        ).select_related('plan', 'assignee').first()
+        ).select_related('plan', 'assignee')).first()
 
         latest_data = self._get_latest_equipment_data(equipment_id)
 
@@ -251,9 +262,12 @@ class EquipmentMonitorService:
 
     def get_all_equipment_status(self) -> List[Dict[str, Any]]:
         """获取所有设备状态"""
-        equipment_list = Equipment.objects.select_related(
-            'department', 'responsible_person'
-        ).all()
+        equipment_list = self._scoped(
+            Equipment,
+            Equipment.objects.select_related(
+                'department', 'responsible_person'
+            ).all(),
+        )
 
         status_list = []
         for equipment in equipment_list:
@@ -265,9 +279,9 @@ class EquipmentMonitorService:
     def _get_latest_equipment_data(
             self, equipment_id: int) -> Optional[Dict[str, Any]]:
         """获取设备最新采集数据"""
-        latest = ProductionDataPoint.objects.filter(
+        latest = self._scoped(ProductionDataPoint, ProductionDataPoint.objects.filter(
             equipment_id=equipment_id
-        ).order_by('-timestamp').first()
+        ).order_by('-timestamp')).first()
 
         if latest:
             return {
@@ -278,9 +292,9 @@ class EquipmentMonitorService:
                 'quality': latest.quality
             }
 
-        collection = DataCollection.objects.filter(
+        collection = self._scoped(DataCollection, DataCollection.objects.filter(
             equipment_id=equipment_id
-        ).order_by('-collect_time').first()
+        ).order_by('-collect_time')).first()
 
         if collection:
             return {
@@ -311,8 +325,9 @@ class EquipmentMonitorService:
         if metric_name:
             query &= Q(metric_name=metric_name)
 
-        data_points = ProductionDataPoint.objects.filter(
-            query
+        data_points = self._scoped(
+            ProductionDataPoint,
+            ProductionDataPoint.objects.filter(query),
         ).order_by('-timestamp')[:limit]
 
         return [{
@@ -337,17 +352,18 @@ class EquipmentMonitorService:
         if isinstance(end_date, datetime):
             end_date = end_date.date()
 
-        equipment = Equipment.objects.get(id=equipment_id)
+        equipment = self._scoped(
+            Equipment, Equipment.objects.filter(id=equipment_id)).get()
 
         days = (end_date - start_date).days + 1
         total_available_hours = days * 24
 
-        tasks = ProductionTask.objects.filter(
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
             equipment_id=equipment_id,
             status__in=[1, 2, 3],
             plan_start_time__date__gte=start_date,
             plan_start_time__date__lte=end_date
-        )
+        ))
 
         planned_production_time = tasks.aggregate(
             total=Sum(F('plan_end_time') - F('plan_start_time'))
@@ -415,7 +431,7 @@ class EquipmentMonitorService:
         if not query:
             return {'error': '请指定计划或任务'}
 
-        tasks = ProductionTask.objects.filter(query)
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(query))
 
         total_quantity = tasks.aggregate(total=Sum('quantity'))['total'] or 0
         completed_quantity = tasks.aggregate(

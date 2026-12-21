@@ -9,7 +9,7 @@ import re
 from django.db.models import Q
 
 from apps.crm.models import CustomerTeamMember, Lead, Opportunity
-from apps.customer.models import Customer
+from apps.customer.models import Customer, CustomerContract
 
 
 _INTEGER_TOKEN = re.compile(r"^\d+$")
@@ -42,6 +42,10 @@ def authorized_department_ids(user):
     """Read the existing Admin department-data grants without assumptions."""
     if not _is_authenticated(user):
         return set()
+    if user.has_perm('user.access_all_departments'):
+        from apps.department.models import Department
+
+        return set(Department.objects.values_list('pk', flat=True))
     values = set()
     auth_did = getattr(user, "auth_did", 0)
     if isinstance(auth_did, int) and auth_did > 0:
@@ -97,6 +101,10 @@ def can_access_customer(user, customer):
     if not customer or not getattr(customer, "pk", None):
         return False
     return customer_scope(user).filter(pk=customer.pk).exists()
+
+
+def customer_contract_scope(user):
+    return CustomerContract.objects.filter(delete_time=0, customer__in=customer_scope(user))
 
 
 def lead_scope(user, queryset=None):

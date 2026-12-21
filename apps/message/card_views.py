@@ -10,6 +10,9 @@ from django.utils import timezone
 from rest_framework import views
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
+from apps.customer.crm.permissions import customer_contract_scope, exact_legacy_share_ids, get_scoped_customer
+from apps.production.access import production_plan_scope
+from apps.task.views import visible_tasks
 
 from apps.message.models import Conversation
 from .permissions import MessagePermission
@@ -60,17 +63,24 @@ class CardActionView(views.APIView):
         message_id = request.data.get('message_id')
         conversation_id = request.data.get('conversation_id')
         
-        if not all([action, module, item_id]):
+        if not isinstance(action, str) or not isinstance(module, str):
             return Response({'error': '参数不完整'}, status=400)
+        if type(item_id) not in (int, str) or not str(item_id).isascii() or not str(item_id).isdecimal() or len(str(item_id)) > 19:
+            return Response({'error': '无效的记录编号'}, status=400)
+        item_id = int(item_id)
+        if not 0 < item_id <= 2**63 - 1:
+            return Response({'error': '无效的记录编号'}, status=400)
         
         user = request.user
         expected_modules = self.action_modules.get(action)
         if expected_modules and module not in expected_modules:
             return Response({'error': '操作与业务模块不匹配'}, status=400)
+        module_permission = self.module_view_permissions.get(module)
         required_permission = self.action_permissions.get(action)
-        if action == 'view':
-            required_permission = self.module_view_permissions.get(module)
-        if required_permission and not user.is_superuser and not user.has_perm(required_permission):
+        if not user.is_superuser and (
+            (module_permission and not user.has_perm(module_permission)) or
+            (required_permission and not user.has_perm(required_permission))
+        ):
             raise PermissionDenied('您没有权限执行该业务操作')
         
         try:
@@ -109,7 +119,7 @@ class CardActionView(views.APIView):
             return Response(result)
         except Exception as e:
             logger.error(f'卡片操作失败: {e}', exc_info=True)
-            return Response({'error': str(e), 'success': False}, status=500)
+            return Response({'error': '卡片操作失败', 'success': False}, status=500)
     
     def _handle_approve(self, user, module, item_id, data):
         """处理审批操作"""
@@ -119,6 +129,7 @@ class CardActionView(views.APIView):
         from apps.approval.models import Approval, ApprovalRecord
         from apps.approval.views import (
             _activate_next_steps,
+            _can_view_approval,
             _cancel_pending_tasks,
             _ensure_initial_tasks,
             _get_user_pending_task,
@@ -129,15 +140,10 @@ class CardActionView(views.APIView):
         decision_text = '同意' if action == 'approve' else '拒绝'
         comment = (data.get('comment') or '').strip()
 
-        try:
-            approval = Approval.objects.select_related('flow').get(id=item_id)
-        except Approval.DoesNotExist:
-            return {'success': False, 'message': '审批单不存在'}
-
-        if approval.status not in [0, 1]:
-            return {'success': False, 'message': '该审批已处理完成，不能重复操作'}
-
         with transaction.atomic():
+            approval = Approval.objects.select_for_update().filter(pk=item_id).first()
+            if approval is None or not _can_view_approval(approval, user) or approval.status not in (0, 1):
+                return {'success': False, 'message': '审批单不可操作'}
             if approval.status == 1:
                 _ensure_initial_tasks(approval)
             task = _get_user_pending_task(approval, user)
@@ -193,7 +199,7 @@ class CardActionView(views.APIView):
         try:
             from apps.project.models import Task
             
-            task = Task.objects.get(id=item_id)
+            task = visible_tasks(user).get(id=item_id)
             
             # 检查任务状态
             if task.assignee_id and task.assignee_id != user.id:
@@ -203,8 +209,10 @@ class CardActionView(views.APIView):
                 return {'success': False, 'message': '您已经认领过该任务'}
             
             # 认领任务
-            task.assignee = user
-            task.save()
+            if not visible_tasks(user).filter(pk=task.pk, assignee__isnull=True).update(
+                assignee=user, update_time=timezone.now()
+            ):
+                return {'success': False, 'message': '任务不存在或已被认领'}
             
             return {
                 'success': True,
@@ -219,16 +227,14 @@ class CardActionView(views.APIView):
     def _handle_download(self, user, module, item_id):
         """处理文件下载"""
         try:
-            if module == 'file':
+            if module in ('file', 'disk'):
                 from apps.disk.models import DiskFile
-                file_obj = DiskFile.objects.get(id=item_id)
+                file_obj = DiskFile.objects.get(id=item_id, delete_time__isnull=True)
                 # 检查权限
                 if not self._check_file_permission(user, file_obj):
                     return {'success': False, 'message': '您没有下载该文件的权限'}
                 
-                file_url = file_obj.file.url if hasattr(file_obj, 'file') and file_obj.file else ''
-                if not file_url and hasattr(file_obj, 'path'):
-                    file_url = file_obj.path
+                file_url = f'/disk/download/{file_obj.pk}/'
                 
                 return {
                     'success': True,
@@ -268,15 +274,13 @@ class CardActionView(views.APIView):
         """处理文件预览"""
         try:
             from apps.disk.models import DiskFile
-            file_obj = DiskFile.objects.get(id=item_id)
+            file_obj = DiskFile.objects.get(id=item_id, delete_time__isnull=True)
             
             # 检查权限
             if not self._check_file_permission(user, file_obj):
                 return {'success': False, 'message': '您没有预览该文件的权限'}
             
-            file_url = file_obj.file.url if hasattr(file_obj, 'file') and file_obj.file else ''
-            if not file_url and hasattr(file_obj, 'path'):
-                file_url = file_obj.path
+            file_url = f'/disk/file/preview/{file_obj.pk}/'
             
             if not file_url:
                 return {'success': False, 'message': '文件不存在'}
@@ -301,14 +305,7 @@ class CardActionView(views.APIView):
     def _handle_view(self, user, module, item_id):
         """处理查看详情"""
         metadata = self.request.data.get('metadata') or {}
-        explicit_url = metadata.get('url')
-        if explicit_url:
-            return {
-                'success': True,
-                'url': explicit_url,
-            }
-
-        item_type = metadata.get('item_type')
+        item_type = metadata.get('item_type') if isinstance(metadata, dict) else None
         if module == 'project' and item_type == 'document':
             return {
                 'success': True,
@@ -353,7 +350,9 @@ class CardActionView(views.APIView):
         if module == 'task':
             from apps.project.models import Comment, Task
 
-            task = Task.objects.get(id=item_id)
+            task = visible_tasks(user).filter(id=item_id).first()
+            if task is None:
+                return {'success': False, 'message': '任务不存在或不可操作'}
             task_type = ContentType.objects.get_for_model(Task)
             Comment.objects.create(
                 content_type=task_type,
@@ -373,7 +372,12 @@ class CardActionView(views.APIView):
         """处理合同签署"""
         try:
             from apps.customer.models import CustomerContract
-            contract = CustomerContract.objects.get(id=item_id)
+            contracts = customer_contract_scope(user)
+            if not user.is_superuser:
+                contracts = contracts.filter(create_user=user)
+            contract = contracts.filter(id=item_id).first()
+            if contract is None:
+                return {'success': False, 'message': '合同不存在或不可操作'}
 
             if contract.status != 'signed':
                 contract.status = 'signed'
@@ -397,7 +401,7 @@ class CardActionView(views.APIView):
 
                 from apps.production.models import ProductionPlan
 
-                plan = ProductionPlan.objects.get(id=item_id)
+                plan = production_plan_scope(user, write=True).get(id=item_id)
                 progress = max(0, min(int(data.get('progress', 0)), 100))
                 target_completed = Decimal(str(progress)) * plan.quantity / Decimal('100')
 
@@ -467,7 +471,9 @@ class CardActionView(views.APIView):
         """处理财务审核"""
         try:
             from apps.finance.models import Expense
-            expense = Expense.objects.get(id=item_id)
+            expense = Expense.objects.filter(id=item_id, check_status=1).first()
+            if expense is None or (not user.is_superuser and user.pk not in exact_legacy_share_ids(expense.check_uids)):
+                return {'success': False, 'message': '报销不存在或没有待办审核权限'}
             decision = data.get('decision', 'approved')
             comment = data.get('comment', '')
 
@@ -513,7 +519,7 @@ class CardActionView(views.APIView):
         try:
             from apps.customer.models import Customer, FollowRecord
             
-            customer = Customer.objects.get(id=item_id)
+            customer = get_scoped_customer(user, id=item_id)
             follow_content = data.get('content', '')
             
             if not follow_content:
@@ -531,6 +537,8 @@ class CardActionView(views.APIView):
                 'message': f'{user.name}添加了客户跟进记录',
                 'follow_id': follow.id
             }
+        except Customer.DoesNotExist:
+            return {'success': False, 'message': '客户不存在或不可操作'}
         except Exception as e:
             logger.error(f'添加跟进记录失败: {e}', exc_info=True)
             return {'success': False, 'message': f'添加失败: {str(e)}'}
@@ -540,7 +548,7 @@ class CardActionView(views.APIView):
         try:
             from apps.customer.models import Customer, FollowRecord
 
-            customer = Customer.objects.get(id=item_id)
+            customer = get_scoped_customer(user, id=item_id)
             content = (data.get('content') or '').strip()
             if not content:
                 return {'success': False, 'message': '请输入沟通内容'}
@@ -575,7 +583,7 @@ class CardActionView(views.APIView):
         try:
             from apps.project.models import Task
             
-            task = Task.objects.get(id=item_id)
+            task = visible_tasks(user).get(id=item_id)
             
             # 检查权限
             if task.assignee_id != user.id and not user.is_superuser:
@@ -663,7 +671,7 @@ class CardActionView(views.APIView):
                 return True
             return False
         except Exception:
-            return True  # 出错时默认允许访问
+            return False
     
     def _check_contract_permission(self, user, contract):
         """检查合同访问权限"""
@@ -682,4 +690,4 @@ class CardActionView(views.APIView):
 
             return False
         except Exception:
-            return True  # 出错时默认允许访问
+            return False

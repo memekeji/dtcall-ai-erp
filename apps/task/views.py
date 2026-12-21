@@ -8,6 +8,7 @@ from django.utils import timezone
 from apps.project.models import Task, WorkHour, Project
 from django.contrib.auth import get_user_model
 from apps.user.department_scope import filter_employees_by_department
+from apps.customer.crm.permissions import authorized_department_ids
 
 User = get_user_model()
 DEFAULT_PAGE_SIZE = 20
@@ -18,15 +19,21 @@ def visible_tasks(user):
     tasks = Task.objects.filter(delete_time__isnull=True)
     if user.is_superuser:
         return tasks
+    department_ids = authorized_department_ids(user)
     return tasks.filter(Q(creator=user) | Q(assignee=user) | Q(participants=user)
                         | Q(project__creator=user) | Q(project__manager=user)
-                        | Q(project__members=user)).distinct()
+                        | Q(project__members=user) | Q(project__department_id__in=department_ids)).distinct()
 
 
 def assignable_projects(user):
     projects = Project.objects.filter(delete_time__isnull=True)
-    return projects if user.is_superuser else projects.filter(
-        Q(creator=user) | Q(manager=user) | Q(members=user)).distinct()
+    if user.is_superuser:
+        return projects
+    department_ids = authorized_department_ids(user)
+    return projects.filter(
+        Q(creator=user) | Q(manager=user) | Q(members=user) |
+        Q(department_id__in=department_ids),
+    ).distinct()
 
 
 def visible_employees(user):

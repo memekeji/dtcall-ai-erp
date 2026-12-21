@@ -7,6 +7,10 @@ from datetime import datetime
 from django.db.models import Q
 from rest_framework import views
 from rest_framework.response import Response
+from apps.customer.crm.permissions import customer_scope, customer_contract_scope
+from apps.finance.access import finance_scope
+from apps.production.access import production_plan_scope, production_task_scope
+from apps.task.views import visible_tasks
 from .permissions import MessagePermission
 
 
@@ -122,15 +126,15 @@ class UserCollaborationView(views.APIView):
         )
 
     def _get_customer_collaboration(self, user1, user2):
-        from apps.customer.models import Customer, FollowRecord
+        from apps.customer.models import FollowRecord
 
         followed_ids = FollowRecord.objects.filter(
+            customer__in=customer_scope(user1),
             follow_user__in=[user1, user2],
-            customer__principal__in=[user1, user2],
         ).values_list('customer_id', flat=True)
 
         customers = list(
-            Customer.objects.filter(
+            customer_scope(user1).filter(
                 self._customer_shared_q(user1, user2) |
                 Q(id__in=followed_ids)
             ).distinct().order_by('-create_time')[:10]
@@ -189,7 +193,7 @@ class UserCollaborationView(views.APIView):
         from apps.project.models import Project, ProjectDocument
 
         projects = list(
-            Project.objects.filter(
+            Project.objects.filter(delete_time__isnull=True).filter(
                 (
                     Q(manager=user1) &
                     (Q(creator=user2) | Q(members=user2))
@@ -209,9 +213,15 @@ class UserCollaborationView(views.APIView):
 
         documents = list(
             ProjectDocument.objects.select_related('project').filter(
+                project__delete_time__isnull=True,
+            ).filter(
                 Q(project__manager__in=[user1, user2]) &
                 Q(project__creator__in=[user1, user2])
+            ).filter(
+                Q(project__manager=user1) | Q(project__creator=user1) | Q(project__members=user1)
+                if not user1.is_superuser else Q()
             ).distinct().order_by('-create_time')[:6]
+            if user1.is_superuser or user1.has_perm('user.view_project_document') else []
         )
         items = [
             self._format_item(
@@ -257,10 +267,8 @@ class UserCollaborationView(views.APIView):
         }
 
     def _get_contract_collaboration(self, user1, user2):
-        from apps.customer.models import CustomerContract
-
         contracts = list(
-            CustomerContract.objects.filter(
+            customer_contract_scope(user1).filter(
                 Q(create_user__in=[user1, user2]) &
                 (
                     Q(customer__principal__in=[user1, user2]) |
@@ -293,6 +301,7 @@ class UserCollaborationView(views.APIView):
 
     def _get_approval_collaboration(self, user1, user2):
         from apps.approval.models import Approval, ApprovalRecord, ApprovalTask
+        from apps.approval.views import _can_view_approval
 
         approval_ids = set(
             ApprovalRecord.objects.filter(handler__in=[user1, user2]).values_list(
@@ -318,6 +327,7 @@ class UserCollaborationView(views.APIView):
                 )
             ).distinct().order_by('-create_time')[:10]
         )
+        approvals = [approval for approval in approvals if _can_view_approval(approval, user1)]
         items = [
             self._format_item(
                 approval,
@@ -400,7 +410,7 @@ class UserCollaborationView(views.APIView):
     def _get_finance_collaboration(self, user1, user2):
         from apps.finance.models import Expense, Invoice
 
-        expense_candidates = Expense.objects.filter(
+        expense_candidates = finance_scope(user1, Expense.objects.all()).filter(
             admin_id__in=[user1.id, user2.id]
         ).order_by('-create_time')
         expenses = [
@@ -409,7 +419,7 @@ class UserCollaborationView(views.APIView):
             self._matches_finance_collaboration(expense, user2.id, user1.id)
         ][:6]
 
-        invoice_candidates = Invoice.objects.filter(
+        invoice_candidates = finance_scope(user1, Invoice.objects.all()).filter(
             admin_id__in=[user1.id, user2.id]
         ).order_by('-create_time')
         invoices = [
@@ -457,10 +467,8 @@ class UserCollaborationView(views.APIView):
         }
 
     def _get_task_collaboration(self, user1, user2):
-        from apps.project.models import Task
-
         tasks = list(
-            Task.objects.filter(
+            visible_tasks(user1).filter(
                 (
                     Q(assignee=user1) &
                     (Q(creator=user2) | Q(participants=user2))
@@ -504,10 +512,10 @@ class UserCollaborationView(views.APIView):
         }
 
     def _get_production_collaboration(self, user1, user2):
-        from apps.production.models import BOM, ProcessRoute, ProductionPlan, ProductionTask
+        from apps.production.models import BOM, ProcessRoute
 
         plans = list(
-            ProductionPlan.objects.filter(
+            production_plan_scope(user1).filter(
                 (
                     Q(manager=user1) & Q(creator=user2)
                 ) |
@@ -521,7 +529,7 @@ class UserCollaborationView(views.APIView):
         )
 
         tasks = list(
-            ProductionTask.objects.select_related('plan').filter(
+            production_task_scope(user1).select_related('plan').filter(
                 (
                     Q(assignee=user1) & Q(creator=user2)
                 ) |
@@ -533,12 +541,15 @@ class UserCollaborationView(views.APIView):
                     Q(plan__creator__in=[user1, user2])
                 )
             ).distinct().order_by('-create_time')[:6]
+            if user1.is_superuser or user1.has_perm('user.view_production_task') else []
         )
         routes = list(
             ProcessRoute.objects.filter(creator__in=[user1, user2]).order_by('-create_time')[:4]
+            if user1.is_superuser or user1.has_perm('user.view_process') else []
         )
         boms = list(
             BOM.objects.filter(creator__in=[user1, user2]).order_by('-create_time')[:4]
+            if user1.is_superuser or user1.has_perm('user.view_bom') else []
         )
         items = [
             self._format_item(

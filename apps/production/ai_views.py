@@ -1,7 +1,9 @@
 import logging
 from django.contrib.auth.decorators import login_required
-from django.http import JsonResponse
-from .models import ProductionPlan, ProductionTask
+from django.http import Http404, JsonResponse
+from django.shortcuts import get_object_or_404
+from .models import ProductionTask
+from .access import production_plan_scope, production_task_scope
 from apps.ai.services.business_result import build_business_ai_result
 from apps.ai.utils.analysis_tools import AIAnalysisTool
 
@@ -34,7 +36,7 @@ def _normalize_production_ai_result(raw_result, plan, request=None, raw_input=No
 @login_required
 def ai_production_optimization(request, plan_id):
     try:
-        plan = ProductionPlan.objects.get(id=plan_id)
+        plan = get_object_or_404(production_plan_scope(request.user), id=plan_id)
         
         plan_data = {
             'name': plan.name,
@@ -42,7 +44,7 @@ def ai_production_optimization(request, plan_id):
             'end_time': plan.plan_end_date.strftime('%Y-%m-%d') if plan.plan_end_date else '',
         }
         
-        tasks = ProductionTask.objects.filter(plan=plan)[:10]
+        tasks = production_task_scope(request.user).filter(plan=plan)[:10]
         tasks_data = [{"name": t.name, "status": t.status} for t in tasks]
         
         result = default_production_analysis_tool.optimize_plan(plan_data, tasks_data)
@@ -54,8 +56,8 @@ def ai_production_optimization(request, plan_id):
         )
         
         return JsonResponse({'code': 0, 'msg': '优化建议生成成功', 'data': normalized_result})
-    except ProductionPlan.DoesNotExist:
-        return JsonResponse({'code': 404, 'msg': '生产计划不存在'}, status=404)
+    except Http404:
+        return JsonResponse({'code': 404, 'msg': '生产计划不存在或无权访问'}, status=404)
     except Exception as e:
         logger.error(f"生产计划优化失败: {str(e)}")
         return JsonResponse({'code': 500, 'msg': f'优化失败: {str(e)}'}, status=500)

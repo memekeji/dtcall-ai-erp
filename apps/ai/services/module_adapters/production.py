@@ -193,10 +193,6 @@ class ProductionModuleAdapter(AIBaseModuleAdapter):
         return snapshot
 
     def _get_plan_for_action(self, plan_id, user):
-        from apps.production.models import ProductionPlan
+        from apps.production.access import production_plan_scope
 
-        queryset = ProductionPlan.objects.all()
-        if getattr(user, 'is_superuser', False):
-            return queryset.get(id=plan_id)
-        user_id = getattr(user, 'id', None)
-        return queryset.filter(manager_id=user_id).get(id=plan_id)
+        return production_plan_scope(user, write=True).get(id=plan_id)

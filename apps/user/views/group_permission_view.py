@@ -3,9 +3,11 @@
 支持根据权限管理详细设计文档精确控制权限
 """
 import json
+import logging
 from collections import defaultdict
 from django.views import View
 from django.http import JsonResponse
+from django.core.exceptions import PermissionDenied
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
 from django.contrib.auth.models import Group, Permission
 from django.shortcuts import render
@@ -26,6 +28,8 @@ from apps.system.middleware.data_permission_middleware import (
     PermissionChecker
 )
 from apps.system.context_processors import _normalize_permission, menu_permission_requirement
+
+logger = logging.getLogger(__name__)
 
 
 def _menu_entry_codes(menu):
@@ -433,10 +437,9 @@ class DataPermissionAPIView(LoginRequiredMixin, View):
                     'msg': '用户未登录'
                 })
 
-            from django.db import models
+            from django.apps import apps
 
             model_path = request.POST.get('model_path')
-            filters_json = request.POST.get('filters', '{}')
 
             if not model_path:
                 return JsonResponse({
@@ -444,12 +447,9 @@ class DataPermissionAPIView(LoginRequiredMixin, View):
                     'msg': '缺少模型路径参数'
                 })
 
-            import json
-            filters = json.loads(filters_json) if filters_json else {}
-
             try:
-                app_label, model_name = model_path.split('.')
-                model = models.get_model(app_label, model_name)
+                app_label, model_name = model_path.split('.', 1)
+                model = apps.get_model(app_label, model_name)
 
                 if model is None:
                     return JsonResponse({
@@ -457,17 +457,11 @@ class DataPermissionAPIView(LoginRequiredMixin, View):
                         'msg': f'模型 {model_path} 不存在'
                     })
 
-                queryset = model.objects.all()
-
-                if not user.is_superuser:
-                    queryset = DataScopeFilter.filter_queryset(
-                        user,
-                        queryset,
-                        scope_field=filters.get(
-                            'scope_field', 'created_by_id'),
-                        department_field=filters.get(
-                            'department_field', 'department_id')
-                    )
+                from apps.common.custom_fields import get_business_model, scoped_queryset
+                model = get_business_model(user, app_label, model_name, action='view')
+                queryset = scoped_queryset(user, model)
+                if queryset is None:
+                    return JsonResponse({'code': 403, 'msg': '该业务数据类型没有可用的数据范围规则'}, status=403)
 
                 data = [{
                     'id': obj.id,
@@ -486,13 +480,16 @@ class DataPermissionAPIView(LoginRequiredMixin, View):
             except ValueError as ve:
                 return JsonResponse({
                     'code': 400,
-                    'msg': f'模型路径格式错误: {str(ve)}'
+                    'msg': '模型路径格式错误'
                 })
+            except PermissionDenied:
+                return JsonResponse({'code': 403, 'msg': '无权查看该业务数据'}, status=403)
 
         except Exception as e:
+            logger.exception('数据范围 API 执行失败')
             return JsonResponse({
                 'code': 500,
-                'msg': f'数据过滤失败: {str(e)}'
+                'msg': '数据范围查询失败'
             })
 
 

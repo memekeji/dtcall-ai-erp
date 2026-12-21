@@ -141,25 +141,19 @@ class DataScopeFilter:
 
         if user.is_superuser:
             return queryset
-
-        employee = getattr(user, 'employee', None)
-
-        if not employee:
-            return queryset.none()
-
-        if employee.is_admin:
-            return queryset
-
-        employee_dept_id = getattr(employee, 'department_id', None)
-
-        if not employee_dept_id:
-            return queryset.filter(**{scope_field: user.id})
-
         from django.db.models import Q
-        return queryset.filter(
-            Q(**{scope_field: user.id}) |
-            Q(**{department_field: employee_dept_id})
-        ).distinct()
+        model_fields = {
+            name for field in queryset.model._meta.concrete_fields
+            for name in (field.name, field.attname)
+        }
+        if scope_field not in model_fields:
+            return queryset.none()
+        scope = Q(**{scope_field: user.pk})
+        from apps.customer.crm.permissions import authorized_department_ids
+        department_ids = authorized_department_ids(user)
+        if department_field in model_fields and department_ids:
+            scope |= Q(**{f'{department_field}__in': department_ids})
+        return queryset.filter(scope).distinct()
 
     @classmethod
     def get_user_data_scope(cls, user):
@@ -186,7 +180,7 @@ class DataScopeFilter:
                 'can_view_self': False,
             }
 
-        if user.is_superuser:
+        if user.is_superuser or user.has_perm('user.access_all_departments'):
             return {
                 'scope': 'all',
                 'scope_name': '全部数据',
@@ -196,36 +190,16 @@ class DataScopeFilter:
                 'can_view_self': True,
             }
 
-        auth_did = getattr(user, 'auth_did', 0)
-        auth_dids = getattr(user, 'auth_dids', '')
-        son_dids = getattr(user, 'son_dids', '')
+        from apps.customer.crm.permissions import authorized_department_ids
 
-        if auth_did == 0 and not auth_dids and not son_dids:
-            employee = getattr(user, 'employee', None)
-            if not employee:
-                return {
-                    'scope': 'self',
-                    'scope_name': '仅本人数据',
-                    'department_id': None,
-                    'can_view_all': False,
-                    'can_view_department': False,
-                    'can_view_self': True,
-                }
-            return {
-                'scope': 'self_and_department',
-                'scope_name': '本人及本部门数据',
-                'department_id': employee.department_id,
-                'can_view_all': False,
-                'can_view_department': True,
-                'can_view_self': True,
-            }
-
+        departments = sorted(authorized_department_ids(user))
         return {
-            'scope': 'all',
-            'scope_name': '全部数据',
-            'department_id': auth_did if auth_did > 0 else None,
-            'can_view_all': True,
-            'can_view_department': True,
+            'scope': 'self_and_department' if departments else 'self',
+            'scope_name': '本人及授权部门数据' if departments else '仅本人数据',
+            'department_id': departments[0] if len(departments) == 1 else None,
+            'department_ids': departments,
+            'can_view_all': False,
+            'can_view_department': bool(departments),
             'can_view_self': True,
         }
 
@@ -248,33 +222,25 @@ class DataScopeFilter:
         if user.is_superuser:
             return queryset
 
-        auth_did = getattr(user, 'auth_did', 0)
-        auth_dids = getattr(user, 'auth_dids', '')
-        son_dids = getattr(user, 'son_dids', '')
-
-        auth_dids_list = parse_department_ids(auth_dids)
-        son_dids_list = parse_department_ids(son_dids)
-        all_visible_dids = list(set(auth_dids_list + son_dids_list))
-
-        if auth_did > 0 and auth_did not in all_visible_dids:
-            all_visible_dids.append(auth_did)
-
         from django.db.models import Q
+        from apps.customer.crm.permissions import authorized_department_ids
 
-        if not all_visible_dids:
-            employee = getattr(user, 'employee', None)
-            if employee:
-                return queryset.filter(
-                    Q(**{owner_field: user.id}) |
-                    Q(**{f'{owner_field}__department_id': employee.department_id})
-                ).distinct()
-            return queryset.filter(**{owner_field: user.id})
-
-        return queryset.filter(
-            Q(**{owner_field: user.id}) |
-            Q(**{f'{owner_field}__did__in': all_visible_dids}) |
-            Q(**{f'{owner_field}__department_id__in': all_visible_dids})
-        ).distinct()
+        scope = Q(**{owner_field: user.pk})
+        departments = authorized_department_ids(user)
+        owner_name = owner_field.removesuffix('_id').split('__', 1)[0]
+        try:
+            owner = queryset.model._meta.get_field(owner_name)
+        except Exception:
+            owner = None
+        if owner and owner.is_relation and departments:
+            related_fields = {
+                name for field in owner.remote_field.model._meta.concrete_fields
+                for name in (field.name, field.attname)
+            }
+            for name in ('did', 'department_id'):
+                if name in related_fields:
+                    scope |= Q(**{f'{owner.name}__{name}__in': departments})
+        return queryset.filter(scope).distinct()
 
 
 class PermissionChecker:

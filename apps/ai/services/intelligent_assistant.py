@@ -830,14 +830,12 @@ class IntelligentDataAssistant:
         if data_scope.get('can_view_all'):
             return queryset
 
-        if data_scope.get('can_view_department'):
-            employee = getattr(self.user, 'employee', None)
-            if employee and hasattr(model, 'department'):
-                from django.db.models import Q
-                return queryset.filter(
-                    Q(**{owner_field: self.user}) |
-                    Q(department=employee.department_id)
-                ).distinct()
+        if data_scope.get('department_ids') and hasattr(model, 'department_id'):
+            from django.db.models import Q
+            return queryset.filter(
+                Q(**{owner_field: self.user}) |
+                Q(department_id__in=data_scope['department_ids'])
+            ).distinct()
 
         if data_scope.get('can_view_self'):
             return queryset.filter(**{owner_field: self.user})

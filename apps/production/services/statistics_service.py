@@ -9,7 +9,6 @@ from apps.production.models import (
     ProductionPlan, ProductionTask, Equipment, QualityCheck,
     ResourceConsumption, MaterialIssue
 )
-from apps.user.models import Admin
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +25,17 @@ class ProductionStatisticsService:
     - 成本分析统计
     """
 
-    def __init__(self):
+    def __init__(self, user=None):
         self.logger = logging.getLogger(__name__)
+        self.user = user
+
+    def _scoped(self, model, queryset=None):
+        if queryset is None:
+            queryset = model.objects.all()
+        if self.user is None:
+            return queryset
+        from apps.production.access import production_record_scope
+        return production_record_scope(self.user, model, queryset)
 
     def get_production_summary(self, start_date: datetime = None,
                                end_date: datetime = None,
@@ -49,7 +57,7 @@ class ProductionStatisticsService:
         if department_id:
             query &= Q(department_id=department_id)
 
-        plans = ProductionPlan.objects.filter(query)
+        plans = self._scoped(ProductionPlan, ProductionPlan.objects.filter(query))
 
         total_plans = plans.count()
         completed_plans = plans.filter(status=4).count()
@@ -67,7 +75,7 @@ class ProductionStatisticsService:
             tasks_query |= Q(plan_id=plan.id)
 
         if plans.exists():
-            tasks = ProductionTask.objects.filter(tasks_query)
+            tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(tasks_query))
 
             total_tasks = tasks.count()
             completed_tasks = tasks.filter(status=3).count()
@@ -147,11 +155,11 @@ class ProductionStatisticsService:
         else:
             trunc_func = TruncDate
 
-        tasks = ProductionTask.objects.filter(
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
             status=3,
             actual_end_time__date__gte=start_date,
             actual_end_time__date__lte=end_date
-        ).annotate(
+        )).annotate(
             period=trunc_func('actual_end_time')
         ).values('period').annotate(
             completed_count=Count('id'),
@@ -204,10 +212,10 @@ class ProductionStatisticsService:
         if isinstance(end_date, datetime):
             end_date = end_date.date()
 
-        checks = QualityCheck.objects.filter(
+        checks = self._scoped(QualityCheck, QualityCheck.objects.filter(
             check_time__date__gte=start_date,
             check_time__date__lte=end_date
-        )
+        ))
 
         total_checks = checks.count()
         qualified_checks = checks.filter(result=1).count()
@@ -293,16 +301,16 @@ class ProductionStatisticsService:
         if isinstance(end_date, datetime):
             end_date = end_date.date()
 
-        equipment_list = Equipment.objects.all()
+        equipment_list = self._scoped(Equipment)
         efficiency_data = []
 
         for equipment in equipment_list:
-            tasks = ProductionTask.objects.filter(
+            tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
                 equipment=equipment,
                 status__in=[1, 2, 3],
                 plan_start_time__date__gte=start_date,
                 plan_start_time__date__lte=end_date
-            )
+            ))
 
             total_tasks = tasks.count()
             completed_tasks = tasks.filter(status=3).count()
@@ -345,12 +353,12 @@ class ProductionStatisticsService:
         days = (end_date - start_date).days + 1
         total_available_hours = days * 24
 
-        tasks = ProductionTask.objects.filter(
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
             equipment=equipment,
             status__in=[1, 2, 3],
             plan_start_time__date__gte=start_date,
             plan_start_time__date__lte=end_date
-        )
+        ))
 
         planned_hours = 0
         for task in tasks:
@@ -403,11 +411,11 @@ class ProductionStatisticsService:
         if isinstance(end_date, datetime):
             end_date = end_date.date()
 
-        tasks = ProductionTask.objects.filter(
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
             status=3,
             actual_end_time__date__gte=start_date,
             actual_end_time__date__lte=end_date
-        ).select_related('assignee', 'procedure')
+        )).select_related('assignee', 'procedure')
 
         user_stats = defaultdict(lambda: {
             'completed_tasks': 0,
@@ -434,7 +442,10 @@ class ProductionStatisticsService:
 
         efficiency_data = []
         for user_id, stats in user_stats.items():
-            user = Admin.objects.filter(id=user_id).first()
+            user = next(
+                (task.assignee for task in tasks if task.assignee_id == user_id),
+                None,
+            )
             if user:
                 avg_output = stats['completed_quantity'] / \
                     stats['total_hours'] if stats['total_hours'] > 0 else 0
@@ -482,11 +493,11 @@ class ProductionStatisticsService:
         total_cost = material_costs['total'] + \
             labor_costs['total'] + overhead_costs['total']
 
-        completed_units = ProductionTask.objects.filter(
+        completed_units = self._scoped(ProductionTask, ProductionTask.objects.filter(
             status=3,
             actual_end_time__date__gte=start_date,
             actual_end_time__date__lte=end_date
-        ).aggregate(total=Sum('qualified_quantity'))['total'] or 0
+        )).aggregate(total=Sum('qualified_quantity'))['total'] or 0
 
         unit_cost = total_cost / completed_units if completed_units > 0 else 0
 
@@ -510,11 +521,11 @@ class ProductionStatisticsService:
 
     def _get_material_costs(self, start_date, end_date) -> Dict[str, Any]:
         """获取材料成本"""
-        issues = MaterialIssue.objects.filter(
+        issues = self._scoped(MaterialIssue, MaterialIssue.objects.filter(
             status=2,
             issue_date__gte=start_date,
             issue_date__lte=end_date
-        )
+        ))
 
         total = issues.aggregate(total=Sum('total_amount'))['total'] or 0
 
@@ -525,11 +536,11 @@ class ProductionStatisticsService:
 
     def _get_labor_costs(self, start_date, end_date) -> Dict[str, Any]:
         """获取人工成本"""
-        tasks = ProductionTask.objects.filter(
+        tasks = self._scoped(ProductionTask, ProductionTask.objects.filter(
             status=3,
             actual_end_time__date__gte=start_date,
             actual_end_time__date__lte=end_date
-        )
+        ))
 
         total_hours = 0
         for task in tasks:
@@ -548,10 +559,10 @@ class ProductionStatisticsService:
 
     def _get_overhead_costs(self, start_date, end_date) -> Dict[str, Any]:
         """获取制造费用"""
-        consumptions = ResourceConsumption.objects.filter(
+        consumptions = self._scoped(ResourceConsumption, ResourceConsumption.objects.filter(
             consumption_time__date__gte=start_date,
             consumption_time__date__lte=end_date
-        )
+        ))
 
         total = consumptions.aggregate(total=Sum('cost'))['total'] or 0
 
@@ -573,11 +584,11 @@ class ProductionStatisticsService:
         if isinstance(end_date, datetime):
             end_date = end_date.date()
 
-        completed_plans = ProductionPlan.objects.filter(
+        completed_plans = self._scoped(ProductionPlan, ProductionPlan.objects.filter(
             status=4,
             actual_end_date__gte=start_date,
             actual_end_date__lte=end_date
-        )
+        ))
 
         total = completed_plans.count()
         on_time = 0

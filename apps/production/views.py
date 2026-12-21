@@ -1,4 +1,4 @@
-from django.shortcuts import render, get_object_or_404, redirect
+from django.shortcuts import render, redirect
 from django.urls import reverse
 from django.views.decorators.http import require_POST
 from django.http import JsonResponse
@@ -12,7 +12,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import logging
 from apps.user.models import Admin
+from apps.user.department_scope import filter_departments_by_scope, filter_employees_by_department
 from apps.inventory.models import StockIn, StockOut, StockTransaction
+from .access import (
+    production_bom_scope, production_object_or_404, production_plan_scope,
+    production_record_scope, production_route_scope, production_task_scope,
+)
 from .models import (
     ProductionProcedure, ProcedureSet, BOM, Equipment, ProductionPlan,
     ProductionTask, QualityCheck, DataCollection, DataSource,
@@ -98,15 +103,20 @@ def _style_production_formset(formset):
     return formset
 
 
-def _build_equipment_monitor_context():
+def _build_equipment_monitor_context(user):
     """统一构建设备监控页上下文，避免不同入口上下文字段漂移。"""
-    service = EquipmentMonitorService()
+    service = EquipmentMonitorService(user=user)
     alert_service = AlertRuleService()
     equipment_status = []
+    visible_equipment_ids = set(
+        production_record_scope(user, Equipment).values_list('pk', flat=True)
+    )
     raw_status_list = service.get_all_equipment_status()
 
     for raw_status in raw_status_list:
         equipment = raw_status.get('equipment') or {}
+        if equipment.get('id') not in visible_equipment_ids:
+            continue
         current_task = raw_status.get('current_task') or {}
         latest_data = raw_status.get('latest_data') or {}
         latest_metric_value = latest_data.get('metric_value')
@@ -135,7 +145,10 @@ def _build_equipment_monitor_context():
             'alert_count': len(raw_status.get('alerts') or []),
         })
 
-    alerts = alert_service.get_all_alerts(limit=50)
+    alerts = [
+        alert for alert in alert_service.get_all_alerts(limit=50)
+        if alert.get('equipment_id') in visible_equipment_ids
+    ]
     active_alerts = [alert for alert in alerts if not alert.get('acknowledged')]
 
     normal_count = sum(1 for item in equipment_status if item['status'] == 1)
@@ -152,10 +165,11 @@ def _build_equipment_monitor_context():
         'total_count': len(equipment_status),
         'active_alert_count': len(active_alerts),
         'active_alerts': active_alerts[:8],
-        'data_point_count': ProductionDataPoint.objects.count(),
-        'collection_count': DataCollection.objects.count(),
-        'task_count': ProductionTask.objects.count(),
-        'has_live_data': ProductionDataPoint.objects.exists() or DataCollection.objects.exists(),
+        'data_point_count': production_record_scope(user, ProductionDataPoint).count(),
+        'collection_count': production_record_scope(user, DataCollection).count(),
+        'task_count': production_task_scope(user).count(),
+        'has_live_data': production_record_scope(user, ProductionDataPoint).exists() or
+                         production_record_scope(user, DataCollection).exists(),
         'last_refresh_time': timezone.now(),
     }
 
@@ -200,7 +214,7 @@ def _render_inline_form_page(
         after_save=None,
         extra_context=None):
     """渲染主表 + 明细行的结构化表单页。"""
-    instance = get_object_or_404(model_class, pk=pk) if model_class and pk else None
+    instance = production_object_or_404(request.user, model_class, pk=pk) if model_class and pk else None
     action = '编辑' if instance else '添加'
 
     if request.method == 'POST':
@@ -208,6 +222,7 @@ def _render_inline_form_page(
         formset = formset_class(request.POST, instance=instance or form.instance, prefix='items')
         _style_production_form(form)
         _style_production_formset(formset)
+        _scope_production_form(request.user, form)
         if form.is_valid() and formset.is_valid():
             with transaction.atomic():
                 obj = form.save(commit=False)
@@ -226,6 +241,7 @@ def _render_inline_form_page(
         formset = formset_class(instance=instance, prefix='items')
         _style_production_form(form)
         _style_production_formset(formset)
+        _scope_production_form(request.user, form)
 
     context = {
         'form': form,
@@ -337,6 +353,8 @@ def _get_paginated_queryset(
         select_related=None,
         prefetch_related=None):
     """通用的分页查询辅助函数，支持关联查询优化"""
+    if queryset.model._meta.app_label == 'production':
+        queryset = production_record_scope(request.user, queryset.model, queryset)
     search = request.GET.get('search', '').strip()
     order = request.GET.get('order', default_order)
 
@@ -386,6 +404,8 @@ def _render_paginated_list(
         default_order='-create_time',
         extra_context=None):
     """渲染标准分页列表页。"""
+    if queryset.model._meta.app_label == 'production':
+        queryset = production_record_scope(request.user, queryset.model, queryset)
     page_obj, context = _get_paginated_queryset(
         request,
         queryset,
@@ -408,12 +428,15 @@ def _render_model_form(
         pk=None,
         extra_context=None):
     """渲染标准新增/编辑表单页。"""
-    instance = get_object_or_404(model_class, pk=pk) if model_class and pk else None
+    source = _production_write_source(request.user, model_class)
+    instance = production_object_or_404(request.user, source, pk=pk) if model_class and pk else None
     action = '编辑' if instance else '添加'
+    form = form_class(request.POST if request.method == 'POST' else None, instance=instance)
+    _style_production_form(form)
+    if form_class in (ProductionPlanForm, ProductionTaskForm):
+        _scope_assignment_choices(request.user, form, instance)
 
     if request.method == 'POST':
-        form = form_class(request.POST, instance=instance)
-        _style_production_form(form)
         if form.is_valid():
             obj = form.save(commit=False)
             _apply_request_user_defaults(obj, request.user)
@@ -422,19 +445,53 @@ def _render_model_form(
                 form.save_m2m()
             _saved_feedback(request, f'{success_label}{action}成功')
             return redirect(success_route)
-    else:
-        form = form_class(instance=instance)
-        _style_production_form(form)
-
     context = {'form': form, 'action': action}
     if extra_context:
         context.update(extra_context)
     return render(request, template_name, context)
 
 
+def _production_write_source(user, model):
+    if model is ProductionPlan:
+        return production_plan_scope(user, write=True)
+    if model is ProductionTask:
+        return production_task_scope(user, write=True)
+    return model
+
+
+def _scope_production_form(user, form):
+    for field in form.fields.values():
+        queryset = getattr(field, 'queryset', None)
+        if queryset is not None and queryset.model._meta.app_label == 'production':
+            field.queryset = production_record_scope(user, queryset.model, queryset)
+    return form
+
+
+def _scope_assignment_choices(user, form, instance):
+    _scope_production_form(user, form)
+    for name in ('manager', 'assignee'):
+        if name in form.fields:
+            field = form.fields[name]
+            candidates = field.queryset.filter(is_active=True, status=1)
+            field.queryset = filter_employees_by_department(candidates, user) | candidates.filter(pk=user.pk)
+            if instance and getattr(instance, f'{name}_id'):
+                field.queryset |= candidates.filter(pk=getattr(instance, f'{name}_id'))
+    if 'department' in form.fields:
+        field = form.fields['department']
+        field.queryset = filter_departments_by_scope(field.queryset, user)
+        if instance and instance.department_id:
+            field.queryset |= field.queryset.model.objects.filter(pk=instance.department_id)
+    if 'plan' in form.fields:
+        plans = production_plan_scope(user, write=True)
+        if instance:
+            plans |= ProductionPlan.objects.filter(pk=instance.plan_id)
+        form.fields['plan'].queryset = plans
+
+
 def _delete_model_object(request, model_class, pk, success_route, success_label):
     """删除标准模型对象并跳回列表页。"""
-    obj = get_object_or_404(model_class, pk=pk)
+    source = _production_write_source(request.user, model_class)
+    obj = production_object_or_404(request.user, source, pk=pk)
     obj.delete()
     _saved_feedback(request, f'{success_label}删除成功')
     return redirect(success_route)
@@ -443,13 +500,13 @@ def _delete_model_object(request, model_class, pk, success_route, success_label)
 def baseinfo_index(request):
     """基础信息首页"""
     context = {
-        'procedure_count': ProductionProcedure.objects.count(),
-        'procedureset_count': ProcedureSet.objects.count(),
-        'bom_count': BOM.objects.count(),
-        'equipment_count': Equipment.objects.count(),
-        'process_route_count': ProcessRoute.objects.count(),
-        'data_source_count': DataSource.objects.count(),
-        'data_task_count': DataCollectionTask.objects.count(),
+        'procedure_count': production_record_scope(request.user, ProductionProcedure).count(),
+        'procedureset_count': production_record_scope(request.user, ProcedureSet).count(),
+        'bom_count': production_bom_scope(request.user).count(),
+        'equipment_count': production_record_scope(request.user, Equipment).count(),
+        'process_route_count': production_route_scope(request.user).count(),
+        'data_source_count': production_record_scope(request.user, DataSource).count(),
+        'data_task_count': production_record_scope(request.user, DataCollectionTask).count(),
     }
     return render(request, 'production/baseinfo/index.html', context)
 
@@ -458,7 +515,7 @@ def procedure_list(request):
     """基本工序列表"""
     return _render_paginated_list(
         request,
-        ProductionProcedure.objects.all(),
+        production_record_scope(request.user, ProductionProcedure),
         'production/procedure/list.html',
         '基本工序',
         search_fields=['name', 'code'],
@@ -500,7 +557,7 @@ def procedureset_list(request):
     """工序集列表"""
     return _render_paginated_list(
         request,
-        ProcedureSet.objects.annotate(item_count=Count('proceduresetitem')).all(),
+        production_record_scope(request.user, ProcedureSet).annotate(item_count=Count('proceduresetitem')),
         'production/procedureset/list.html',
         '工序集',
         search_fields=['name', 'code'],
@@ -544,7 +601,7 @@ def procedureset_delete(request, pk):
 
 def procedureset_detail(request, pk):
     """工序集详情"""
-    procedureset = get_object_or_404(ProcedureSet, pk=pk)
+    procedureset = production_object_or_404(request.user, ProcedureSet, pk=pk)
     items = procedureset.proceduresetitem_set.select_related('procedure').all().order_by('sequence')
     return render(
         request,
@@ -560,7 +617,7 @@ def bom_list(request):
     """BOM列表"""
     return _render_paginated_list(
         request,
-        BOM.objects.select_related('product', 'creator').annotate(item_count=Count('items')).all(),
+        production_bom_scope(request.user).select_related('product', 'creator').annotate(item_count=Count('items')),
         'production/bom/list.html',
         'BOM',
         search_fields=['name', 'code'],
@@ -601,7 +658,7 @@ def bom_delete(request, pk):
 
 def bom_detail(request, pk):
     """BOM详情"""
-    bom = get_object_or_404(BOM, pk=pk)
+    bom = production_object_or_404(request.user, production_bom_scope(request.user), pk=pk)
     items = MaterialFlowService.build_bom_inventory_snapshot(bom)
     total_cost = sum([row['item'].total_cost for row in items if row['item'].total_cost])
     return render(request, 'production/bom/detail.html',
@@ -610,7 +667,7 @@ def bom_detail(request, pk):
 
 def bom_copy(request, pk):
     """复制BOM"""
-    bom = get_object_or_404(BOM, pk=pk)
+    bom = production_object_or_404(request.user, production_bom_scope(request.user), pk=pk)
     items = list(bom.items.all())
 
     bom.pk = None
@@ -630,9 +687,9 @@ def bom_copy(request, pk):
 
 def equipment_list(request):
     """设备列表"""
-    equipment_list = Equipment.objects.select_related(
+    equipment_list = production_record_scope(request.user, Equipment).select_related(
         'department', 'responsible_person', 'creator'
-    ).all()
+    )
     status = request.GET.get('status', '').strip()
     if status:
         equipment_list = equipment_list.filter(status=status)
@@ -679,16 +736,16 @@ def equipment_delete(request, pk):
 
 def equipment_detail(request, pk):
     """设备详情"""
-    equipment = get_object_or_404(Equipment, pk=pk)
-    recent_data = DataCollection.objects.filter(
+    equipment = production_object_or_404(request.user, Equipment, pk=pk)
+    recent_data = production_record_scope(request.user, DataCollection).filter(
         equipment=equipment
     ).order_by('-collect_time')[:20]
-    data_points = equipment.data_points.all().order_by('-timestamp')[:100]
-    current_task = ProductionTask.objects.filter(
+    data_points = production_record_scope(request.user, ProductionDataPoint).filter(equipment=equipment).order_by('-timestamp')[:100]
+    current_task = production_task_scope(request.user).filter(
         equipment=equipment,
         status=2,
     ).select_related('plan', 'procedure', 'assignee').order_by('-create_time').first()
-    recent_tasks = ProductionTask.objects.filter(
+    recent_tasks = production_task_scope(request.user).filter(
         equipment=equipment
     ).select_related('plan', 'procedure', 'assignee').order_by('-create_time')[:6]
     maintenance_overdue = bool(
@@ -707,15 +764,15 @@ def equipment_detail(request, pk):
 
 def equipment_monitor(request):
     """设备监控"""
-    context = _build_equipment_monitor_context()
+    context = _build_equipment_monitor_context(request.user)
     return render(request, 'production/monitor/index.html', context)
 
 
 def data_collection_list(request):
     """数据采集列表"""
-    collections = DataCollection.objects.select_related(
+    collections = production_record_scope(request.user, DataCollection).select_related(
         'equipment', 'task', 'created_by'
-    ).all()
+    )
     selected_equipment = request.GET.get('equipment', '').strip()
     selected_task = request.GET.get('task', '').strip()
     status = request.GET.get('status', '').strip()
@@ -739,8 +796,8 @@ def data_collection_list(request):
         task_count=Count('task', distinct=True),
         latest_collect_time=Max('collect_time'),
     )
-    context['equipments'] = Equipment.objects.all().order_by('name')
-    context['tasks'] = ProductionTask.objects.select_related('plan').all().order_by('name')
+    context['equipments'] = production_record_scope(request.user, Equipment).order_by('name')
+    context['tasks'] = production_task_scope(request.user).select_related('plan').order_by('name')
     context['selected_equipment'] = selected_equipment
     context['selected_task'] = selected_task
     context['selected_status'] = status
@@ -761,8 +818,8 @@ def data_collection_add(request):
 
 def data_chart(request, equipment_id):
     """数据图表"""
-    equipment = get_object_or_404(Equipment, pk=equipment_id)
-    data_points = ProductionDataPoint.objects.filter(
+    equipment = production_object_or_404(request.user, Equipment, pk=equipment_id)
+    data_points = production_record_scope(request.user, ProductionDataPoint).filter(
         equipment=equipment).order_by('-timestamp')[:100]
     return render(request, 'production/data/chart.html',
                   {'equipment': equipment, 'data_points': data_points})
@@ -770,7 +827,7 @@ def data_chart(request, equipment_id):
 
 def sop_list(request):
     """SOP列表"""
-    sop_queryset = SOP.objects.select_related('procedure', 'creator').all()
+    sop_queryset = production_record_scope(request.user, SOP).select_related('procedure', 'creator')
     page_obj, context = _get_paginated_queryset(
         request,
         sop_queryset,
@@ -820,38 +877,41 @@ def sop_delete(request, pk):
 
 def sop_detail(request, pk):
     """SOP详情"""
-    sop = get_object_or_404(SOP, pk=pk)
+    sop = production_object_or_404(request.user, SOP, pk=pk)
     return render(request, 'production/sop/detail.html', {'sop': sop})
 
 
 def production_task_index(request):
     """生产管理首页"""
-    recent_plans = ProductionPlan.objects.select_related('product').all().order_by('-create_time')[:5]
-    recent_tasks = ProductionTask.objects.select_related('plan', 'procedure').all().order_by('-create_time')[:5]
-    equipments = Equipment.objects.all().order_by('-status')[:5]
-    equipment_total = Equipment.objects.count()
-    active_equipment_count = Equipment.objects.filter(status=1).count()
+    plans = production_plan_scope(request.user)
+    tasks = production_task_scope(request.user)
+    equipments_scope = production_record_scope(request.user, Equipment)
+    recent_plans = plans.select_related('product').order_by('-create_time')[:5]
+    recent_tasks = tasks.select_related('plan', 'procedure').order_by('-create_time')[:5]
+    equipments = equipments_scope.order_by('-status')[:5]
+    equipment_total = equipments_scope.count()
+    active_equipment_count = equipments_scope.filter(status=1).count()
     equipment_utilization = round((active_equipment_count / equipment_total) * 100, 2) if equipment_total else 0
-    avg_completion = ProductionTask.objects.exclude(status=5).aggregate(avg_rate=Avg('completed_quantity'))['avg_rate'] or 0
-    task_total = ProductionTask.objects.count()
-    production_efficiency = round((ProductionTask.objects.filter(status=3).count() / task_total) * 100, 2) if task_total else 0
+    avg_completion = tasks.exclude(status=5).aggregate(avg_rate=Avg('completed_quantity'))['avg_rate'] or 0
+    task_total = tasks.count()
+    production_efficiency = round((tasks.filter(status=3).count() / task_total) * 100, 2) if task_total else 0
 
     context = {
-        'plan_count': ProductionPlan.objects.count(),
-        'task_count': ProductionTask.objects.count(),
-        'completed_task_count': ProductionTask.objects.filter(status=3).count(),
-        'active_task_count': ProductionTask.objects.filter(status=2).count(),
-        'active_plan_count': ProductionPlan.objects.filter(status=3).count(),
+        'plan_count': plans.count(),
+        'task_count': task_total,
+        'completed_task_count': tasks.filter(status=3).count(),
+        'active_task_count': tasks.filter(status=2).count(),
+        'active_plan_count': plans.filter(status=3).count(),
         'equipment_utilization': equipment_utilization,
         'production_efficiency': production_efficiency,
         'avg_completion': round(avg_completion, 2) if avg_completion else 0,
         'recent_plans': recent_plans,
         'recent_tasks': recent_tasks,
         'equipments': equipments,
-        'material_request_count': MaterialRequest.objects.count(),
-        'completion_report_count': WorkCompletionReport.objects.count(),
-        'receipt_count': ProductReceipt.objects.count(),
-        'maintenance_due_count': Equipment.objects.filter(
+        'material_request_count': production_record_scope(request.user, MaterialRequest).count(),
+        'completion_report_count': production_record_scope(request.user, WorkCompletionReport).count(),
+        'receipt_count': production_record_scope(request.user, ProductReceipt).count(),
+        'maintenance_due_count': equipments_scope.filter(
             next_maintenance__isnull=False,
             next_maintenance__lte=timezone.now().date(),
         ).count(),
@@ -861,7 +921,7 @@ def production_task_index(request):
 
 def production_plan_list(request):
     """计划列表"""
-    plans = ProductionPlan.objects.select_related(
+    plans = production_plan_scope(request.user).select_related(
         'product',
         'bom',
         'procedure_set',
@@ -914,8 +974,8 @@ def production_plan_delete(request, pk):
 
 def production_plan_detail(request, pk):
     """计划详情"""
-    plan = get_object_or_404(
-        ProductionPlan.objects.select_related('product', 'bom', 'procedure_set', 'process_route', 'department', 'manager'),
+    plan = production_object_or_404(request.user,
+        production_plan_scope(request.user).select_related('product', 'bom', 'procedure_set', 'process_route', 'department', 'manager'),
         pk=pk,
     )
     tasks = plan.tasks.select_related('procedure', 'equipment', 'assignee').all()
@@ -939,7 +999,7 @@ def production_plan_detail(request, pk):
 
 def production_task_list(request):
     """任务列表"""
-    tasks = ProductionTask.objects.select_related(
+    tasks = production_task_scope(request.user).select_related(
         'plan__product', 'procedure', 'equipment', 'assignee', 'creator'
     ).all()
     status = request.GET.get('status', '').strip()
@@ -961,7 +1021,9 @@ def production_task_list(request):
     context['assignee'] = assignee
     context['equipment'] = equipment
     context['status_choices'] = ProductionTask.STATUS_CHOICES
-    context['assignees'] = Admin.objects.filter(is_active=True).order_by('username')
+    context['assignees'] = filter_employees_by_department(
+        Admin.objects.filter(is_active=True, status=1), request.user,
+    ).order_by('username') | Admin.objects.filter(pk=request.user.pk)
     context['equipments'] = Equipment.objects.order_by('name')
     return render(request, 'production/task_execution/list.html', context)
 
@@ -998,8 +1060,8 @@ def production_task_delete(request, pk):
 
 def production_task_detail(request, pk):
     """任务详情"""
-    task = get_object_or_404(
-        ProductionTask.objects.select_related('plan', 'procedure', 'equipment', 'assignee', 'creator', 'suspended_by'),
+    task = production_object_or_404(request.user,
+        production_task_scope(request.user).select_related('plan', 'procedure', 'equipment', 'assignee', 'creator', 'suspended_by'),
         pk=pk,
     )
     quality_checks = task.quality_checks.all()
@@ -1021,7 +1083,7 @@ def production_task_detail(request, pk):
 
 def production_task_start(request, pk):
     """开始任务"""
-    task = get_object_or_404(ProductionTask, pk=pk)
+    task = production_object_or_404(request.user, production_task_scope(request.user, write=True), pk=pk)
     task.status = 2
     task.actual_start_time = timezone.now()
     task.save()
@@ -1031,7 +1093,7 @@ def production_task_start(request, pk):
 
 def production_task_complete(request, pk):
     """完成任务"""
-    task = get_object_or_404(ProductionTask, pk=pk)
+    task = production_object_or_404(request.user, production_task_scope(request.user, write=True), pk=pk)
     task.status = 3
     task.actual_end_time = timezone.now()
     task.completed_quantity = task.quantity
@@ -1044,7 +1106,7 @@ def production_task_complete(request, pk):
 
 def production_task_quality(request, pk):
     """任务质量检查"""
-    task = get_object_or_404(ProductionTask, pk=pk)
+    task = production_object_or_404(request.user, production_task_scope(request.user, write=True), pk=pk)
     if request.method == 'POST':
         form = QualityCheckForm(request.POST)
         if form.is_valid():
@@ -1066,7 +1128,7 @@ def production_task_quality(request, pk):
 
 def production_task_suspend(request, pk):
     """挂起任务"""
-    task = get_object_or_404(ProductionTask, pk=pk)
+    task = production_object_or_404(request.user, production_task_scope(request.user, write=True), pk=pk)
     task.status = 6
     task.suspended_by = request.user
     task.suspended_time = timezone.now()
@@ -1078,7 +1140,7 @@ def production_task_suspend(request, pk):
 
 def production_task_resume(request, pk):
     """恢复任务"""
-    task = get_object_or_404(ProductionTask, pk=pk)
+    task = production_object_or_404(request.user, production_task_scope(request.user, write=True), pk=pk)
     task.status = 2
     task.suspended_by = None
     task.suspended_time = None
@@ -1090,7 +1152,7 @@ def production_task_resume(request, pk):
 
 def quality_check_list(request):
     """检查列表"""
-    checks = QualityCheck.objects.select_related(
+    checks = production_record_scope(request.user, QualityCheck).select_related(
         'task', 'task__plan', 'task__procedure', 'created_by'
     ).all()
     selected_task = request.GET.get('task', '').strip()
@@ -1116,7 +1178,7 @@ def quality_check_list(request):
     total_qualified = summary.get('total_qualified') or 0
     avg_qualified_rate = round((float(total_qualified) / float(total_checked)) * 100, 2) if total_checked else 0
     context.update({
-        'tasks': ProductionTask.objects.select_related('plan').all().order_by('name'),
+        'tasks': production_task_scope(request.user).select_related('plan').order_by('name'),
         'result_choices': QualityCheck.STATUS_CHOICES,
         'selected_task': selected_task,
         'selected_result': selected_result,
@@ -1158,15 +1220,17 @@ def quality_check_delete(request, pk):
 
 def quality_check_detail(request, pk):
     """检查详情"""
-    check = get_object_or_404(
+    check = production_object_or_404(
+        request.user,
         QualityCheck.objects.select_related('task', 'task__plan', 'task__procedure', 'created_by'),
-        pk=pk)
+        pk=pk,
+    )
     return render(request, 'production/quality/detail.html', {'check': check})
 
 
 def data_source_list(request):
     """数据源列表"""
-    sources = DataSource.objects.annotate(
+    sources = production_record_scope(request.user, DataSource).annotate(
         mapping_count=Count('mappings', distinct=True),
         collection_count=Count('collections', distinct=True),
     ).all()
@@ -1210,7 +1274,7 @@ def data_source_add(request):
 
 def data_source_detail(request, pk):
     """数据源详情"""
-    source = get_object_or_404(DataSource, pk=pk)
+    source = production_object_or_404(request.user, DataSource, pk=pk)
     mappings = source.mappings.all().order_by('sort', 'id')
     records = source.collections.all().order_by('-collection_time')[:20]
     active_mapping_names = {item.name for item in mappings.filter(is_active=True)}
@@ -1230,7 +1294,7 @@ def data_source_detail(request, pk):
 
 def data_source_edit(request, pk):
     """编辑数据源"""
-    source = get_object_or_404(DataSource, pk=pk)
+    source = production_object_or_404(request.user, DataSource, pk=pk)
     if request.method == 'POST':
         form = DataSourceForm(request.POST, instance=source)
         _style_production_form(form)
@@ -1249,7 +1313,7 @@ def data_source_edit(request, pk):
 
 def data_source_delete(request, pk):
     """删除数据源"""
-    source = get_object_or_404(DataSource, pk=pk)
+    source = production_object_or_404(request.user, DataSource, pk=pk)
     source.delete()
 
     if request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.POST:
@@ -1261,7 +1325,7 @@ def data_source_delete(request, pk):
 
 def data_source_test(request, pk):
     """测试数据源连接"""
-    source = get_object_or_404(DataSource, pk=pk)
+    source = production_object_or_404(request.user, DataSource, pk=pk)
     service = DataCollectorService()
     try:
         result = service._test_connection(source)
@@ -1276,7 +1340,7 @@ def data_source_test(request, pk):
 
 def data_source_collect(request, pk):
     """手动采集数据源"""
-    source = get_object_or_404(DataSource, pk=pk)
+    source = production_object_or_404(request.user, DataSource, pk=pk)
     service = DataCollectorService()
     try:
         result = service.collect_data(source)
@@ -1316,11 +1380,11 @@ def data_source_collect(request, pk):
 
 def data_mapping_list(request):
     """数据映射列表"""
-    mappings = DataMapping.objects.select_related('data_source').all()
+    mappings = production_record_scope(request.user, DataMapping).select_related('data_source')
     data_source_id = request.GET.get('data_source', '').strip()
     current_source = None
     if data_source_id:
-        current_source = get_object_or_404(DataSource, pk=data_source_id)
+        current_source = production_object_or_404(request.user, DataSource, pk=data_source_id)
         mappings = mappings.filter(data_source=current_source)
     page_obj, context = _get_paginated_queryset(
         request, mappings,
@@ -1334,7 +1398,8 @@ def data_mapping_list(request):
         transformed_count=Count('id', filter=~Q(transform_type='none')),
     )
     context['current_source'] = current_source
-    context['source_options'] = DataSource.objects.all().order_by('name')
+    context['source_options'] = production_record_scope(
+        request.user, DataSource).order_by('name')
     context['summary'] = summary
     return render(request, 'production/data/mapping_list.html', context)
 
@@ -1344,6 +1409,7 @@ def data_mapping_add(request):
     if request.method == 'POST':
         form = DataMappingForm(request.POST)
         _style_production_form(form)
+        _scope_production_form(request.user, form)
         if form.is_valid():
             mapping = form.save()
             _saved_feedback(request, '数据映射添加成功')
@@ -1351,16 +1417,18 @@ def data_mapping_add(request):
     else:
         form = DataMappingForm(initial={'data_source': request.GET.get('data_source')})
         _style_production_form(form)
+        _scope_production_form(request.user, form)
     return render(request, 'production/data/mapping_form.html',
                   {'form': form, 'action': '添加'})
 
 
 def data_mapping_edit(request, pk):
     """编辑数据映射"""
-    mapping = get_object_or_404(DataMapping, pk=pk)
+    mapping = production_object_or_404(request.user, DataMapping, pk=pk)
     if request.method == 'POST':
         form = DataMappingForm(request.POST, instance=mapping)
         _style_production_form(form)
+        _scope_production_form(request.user, form)
         if form.is_valid():
             mapping = form.save()
             _saved_feedback(request, '数据映射编辑成功')
@@ -1368,13 +1436,14 @@ def data_mapping_edit(request, pk):
     else:
         form = DataMappingForm(instance=mapping)
         _style_production_form(form)
+        _scope_production_form(request.user, form)
     return render(request, 'production/data/mapping_form.html',
                   {'form': form, 'action': '编辑'})
 
 
 def data_mapping_delete(request, pk):
     """删除数据映射"""
-    mapping = get_object_or_404(DataMapping, pk=pk)
+    mapping = production_object_or_404(request.user, DataMapping, pk=pk)
     data_source_id = mapping.data_source_id
     mapping.delete()
 
@@ -1392,14 +1461,16 @@ def data_mapping_update_sort(request):
         mapping_id = request.POST.get('mapping_id')
         sort_value = request.POST.get('sort')
         if mapping_id and sort_value is not None:
-            DataMapping.objects.filter(pk=mapping_id).update(sort=sort_value)
+            mapping = production_object_or_404(request.user, DataMapping, pk=mapping_id)
+            mapping.sort = sort_value
+            mapping.save(update_fields=['sort'])
             return JsonResponse({'code': 0, 'msg': '排序更新成功'})
     return JsonResponse({'code': 1, 'msg': '参数错误'})
 
 
 def data_collection_record_list(request):
     """数据采集记录列表"""
-    records = DataCollectionRecord.objects.select_related('data_source').all()
+    records = production_record_scope(request.user, DataCollectionRecord).select_related('data_source')
     selected_status = request.GET.get('status', '').strip()
     if selected_status:
         records = records.filter(status=selected_status)
@@ -1427,7 +1498,7 @@ def data_collection_record_list(request):
 
 def data_collection_record_detail(request, pk):
     """数据采集记录详情"""
-    record = get_object_or_404(DataCollectionRecord, pk=pk)
+    record = production_object_or_404(request.user, DataCollectionRecord, pk=pk)
     return render(request,
                   'production/data_collection_record/detail.html',
                   {'record': record})
@@ -1435,9 +1506,9 @@ def data_collection_record_detail(request, pk):
 
 def data_point_list(request):
     """生产数据点列表"""
-    points = ProductionDataPoint.objects.select_related(
+    points = production_record_scope(request.user, ProductionDataPoint).select_related(
         'equipment', 'data_source', 'task', 'procedure'
-    ).all()
+    )
     selected_equipment = request.GET.get('equipment', '').strip()
     selected_source = request.GET.get('data_source', '').strip()
     if selected_equipment:
@@ -1457,8 +1528,8 @@ def data_point_list(request):
     )
     context.update({
         'summary': summary,
-        'equipments': Equipment.objects.all().order_by('name'),
-        'data_sources': DataSource.objects.filter(is_active=True).order_by('name'),
+        'equipments': production_record_scope(request.user, Equipment).order_by('name'),
+        'data_sources': production_record_scope(request.user, DataSource).filter(is_active=True).order_by('name'),
         'selected_equipment': selected_equipment,
         'selected_source': selected_source,
     })
@@ -1467,7 +1538,7 @@ def data_point_list(request):
 
 def data_collection_task_list(request):
     """数据采集任务列表"""
-    tasks = DataCollectionTask.objects.prefetch_related('data_sources').all()
+    tasks = production_record_scope(request.user, DataCollectionTask).prefetch_related('data_sources')
     selected_status = request.GET.get('status', '').strip()
     if selected_status:
         tasks = tasks.filter(status=selected_status)
@@ -1498,6 +1569,7 @@ def data_collection_task_add(request):
     if request.method == 'POST':
         form = DataCollectionTaskForm(request.POST)
         _style_production_form(form)
+        _scope_production_form(request.user, form)
         if form.is_valid():
             task = form.save(commit=False)
             _apply_request_user_defaults(task, request.user)
@@ -1508,6 +1580,7 @@ def data_collection_task_add(request):
     else:
         form = DataCollectionTaskForm()
         _style_production_form(form)
+        _scope_production_form(request.user, form)
     return render(request,
                   'production/data_collection_task/form.html',
                   {'form': form,
@@ -1516,10 +1589,11 @@ def data_collection_task_add(request):
 
 def data_collection_task_edit(request, pk):
     """编辑数据采集任务"""
-    task = get_object_or_404(DataCollectionTask, pk=pk)
+    task = production_object_or_404(request.user, DataCollectionTask, pk=pk)
     if request.method == 'POST':
         form = DataCollectionTaskForm(request.POST, instance=task)
         _style_production_form(form)
+        _scope_production_form(request.user, form)
         if form.is_valid():
             task = form.save(commit=False)
             _apply_request_user_defaults(task, request.user)
@@ -1530,6 +1604,7 @@ def data_collection_task_edit(request, pk):
     else:
         form = DataCollectionTaskForm(instance=task)
         _style_production_form(form)
+        _scope_production_form(request.user, form)
     return render(request,
                   'production/data_collection_task/form.html',
                   {'form': form,
@@ -1538,7 +1613,7 @@ def data_collection_task_edit(request, pk):
 
 def data_collection_task_delete(request, pk):
     """删除数据采集任务"""
-    task = get_object_or_404(DataCollectionTask, pk=pk)
+    task = production_object_or_404(request.user, DataCollectionTask, pk=pk)
     task.delete()
     _saved_feedback(request, '数据采集任务删除成功')
     return redirect('production:data_collection_task_list')
@@ -1546,7 +1621,7 @@ def data_collection_task_delete(request, pk):
 
 def data_collection_task_trigger(request, pk):
     """触发数据采集任务"""
-    task = get_object_or_404(DataCollectionTask, pk=pk)
+    task = production_object_or_404(request.user, DataCollectionTask, pk=pk)
     service = DataCollectorService()
     try:
         result = service.execute_task(task)
@@ -1565,7 +1640,7 @@ def data_collection_task_trigger(request, pk):
 
 def sop_copy(request, pk):
     """复制SOP"""
-    sop = get_object_or_404(SOP, pk=pk)
+    sop = production_object_or_404(request.user, SOP, pk=pk)
     sop.pk = None
     sop.code = _build_copy_code(SOP, sop.code)
     sop.name = f'{sop.name}-副本'
@@ -1579,7 +1654,7 @@ def process_route_list(request):
     """工艺路线列表"""
     return _render_paginated_list(
         request,
-        ProcessRoute.objects.select_related('product').annotate(item_count=Count('processrouteitem')).all(),
+        production_route_scope(request.user).select_related('product').annotate(item_count=Count('processrouteitem')),
         'production/process_route/list.html',
         '工艺路线',
         search_fields=['name', 'code'],
@@ -1623,7 +1698,7 @@ def process_route_delete(request, pk):
 
 def process_route_detail(request, pk):
     """工艺路线详情"""
-    route = get_object_or_404(ProcessRoute, pk=pk)
+    route = production_object_or_404(request.user, production_route_scope(request.user), pk=pk)
     items = route.processrouteitem_set.select_related('procedure').all().order_by('sequence')
     return render(request, 'production/process_route/detail.html',
                   {'route': route, 'items': items})
@@ -1631,7 +1706,7 @@ def process_route_detail(request, pk):
 
 def process_route_copy(request, pk):
     """复制工艺路线"""
-    route = get_object_or_404(ProcessRoute, pk=pk)
+    route = production_object_or_404(request.user, production_route_scope(request.user), pk=pk)
     items = list(route.processrouteitem_set.all().order_by('sequence'))
 
     route.pk = None
@@ -1688,7 +1763,7 @@ def production_order_change_add(request):
 
 def production_order_change_edit(request, pk):
     """编辑生产订单变更"""
-    change = get_object_or_404(ProductionOrderChange, pk=pk)
+    change = production_object_or_404(request.user, ProductionOrderChange, pk=pk)
     if request.method == 'POST':
         form = ProductionOrderChangeForm(request.POST, instance=change)
         _style_production_form(form)
@@ -1705,7 +1780,7 @@ def production_order_change_edit(request, pk):
 
 def production_order_change_approve(request, pk):
     """审核生产订单变更"""
-    change = get_object_or_404(ProductionOrderChange, pk=pk)
+    change = production_object_or_404(request.user, ProductionOrderChange, pk=pk)
     change.status = 2
     change.approved_by = request.user
     change.approved_time = timezone.now()
@@ -1716,7 +1791,7 @@ def production_order_change_approve(request, pk):
 
 def production_order_change_execute(request, pk):
     """执行生产订单变更"""
-    change = get_object_or_404(ProductionOrderChange, pk=pk)
+    change = production_object_or_404(request.user, ProductionOrderChange, pk=pk)
     if change.status == 2:
         try:
             with transaction.atomic():
@@ -1761,7 +1836,7 @@ def production_line_day_plan_add(request):
 
 def production_line_day_plan_edit(request, pk):
     """编辑生产线日计划"""
-    plan = get_object_or_404(ProductionLineDayPlan, pk=pk)
+    plan = production_object_or_404(request.user, ProductionLineDayPlan, pk=pk)
     if request.method == 'POST':
         form = ProductionLineDayPlanForm(request.POST, instance=plan)
         _style_production_form(form)
@@ -1780,7 +1855,7 @@ def production_line_day_plan_edit(request, pk):
 
 def production_line_day_plan_delete(request, pk):
     """删除生产线日计划"""
-    plan = get_object_or_404(ProductionLineDayPlan, pk=pk)
+    plan = production_object_or_404(request.user, ProductionLineDayPlan, pk=pk)
     plan.delete()
     _saved_feedback(request, '生产线日计划删除成功')
     return redirect('production:production_line_day_plan_list')
@@ -1788,14 +1863,20 @@ def production_line_day_plan_delete(request, pk):
 
 def material_management_dashboard(request):
     """生产物料管理看板"""
-    pending_requests = MaterialRequest.objects.filter(status=1).count()
-    pending_issues = MaterialIssue.objects.filter(status__in=[1, 2]).count()
-    pending_returns = MaterialReturn.objects.filter(status__in=[1, 2]).count()
-    pending_scraps = MaterialScrap.objects.filter(status__in=[1, 2]).count()
-    pending_receipts = ProductReceipt.objects.filter(status__in=[1, 2]).count()
+    visible_requests = production_record_scope(request.user, MaterialRequest)
+    visible_issues = production_record_scope(request.user, MaterialIssue)
+    visible_returns = production_record_scope(request.user, MaterialReturn)
+    visible_scraps = production_record_scope(request.user, MaterialScrap)
+    visible_receipts = production_record_scope(request.user, ProductReceipt)
+    pending_requests = visible_requests.filter(status=1).count()
+    pending_issues = visible_issues.filter(status__in=[1, 2]).count()
+    pending_returns = visible_returns.filter(status__in=[1, 2]).count()
+    pending_scraps = visible_scraps.filter(status__in=[1, 2]).count()
+    pending_receipts = visible_receipts.filter(status__in=[1, 2]).count()
 
     low_stock_items = []
-    active_plans = ProductionPlan.objects.select_related('bom', 'product').filter(status__in=[1, 2, 3])[:6]
+    active_plans = production_plan_scope(request.user).select_related(
+        'bom', 'product').filter(status__in=[1, 2, 3])[:6]
     for plan in active_plans:
         if not plan.bom_id:
             continue
@@ -1819,11 +1900,11 @@ def material_management_dashboard(request):
         'pending_returns': pending_returns,
         'pending_scraps': pending_scraps,
         'pending_receipts': pending_receipts,
-        'recent_requests': MaterialRequest.objects.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
-        'recent_issues': MaterialIssue.objects.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
-        'recent_returns': MaterialReturn.objects.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
-        'recent_scraps': MaterialScrap.objects.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
-        'recent_receipts': ProductReceipt.objects.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
+        'recent_requests': visible_requests.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
+        'recent_issues': visible_issues.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
+        'recent_returns': visible_returns.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
+        'recent_scraps': visible_scraps.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
+        'recent_receipts': visible_receipts.select_related('production_plan', 'created_by').order_by('-create_time')[:5],
         'low_stock_items': low_stock_items,
     }
     return render(request, 'production/material/dashboard.html', context)
@@ -1859,7 +1940,7 @@ def material_request_add(request):
         form = MaterialRequestForm()
         _initialize_form_with_query_data(form, request, {'production_plan': 'plan', 'production_task': 'task'})
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2]).order_by('-create_time')
     return render(request, 'production/material_request/form.html', {
         'form': form,
@@ -1870,7 +1951,7 @@ def material_request_add(request):
 
 def material_request_edit(request, pk):
     """编辑领料申请"""
-    material_request = get_object_or_404(MaterialRequest, pk=pk)
+    material_request = production_object_or_404(request.user, MaterialRequest, pk=pk)
     if request.method == 'POST':
         form = MaterialRequestForm(request.POST, instance=material_request)
         _style_production_form(form)
@@ -1882,7 +1963,7 @@ def material_request_edit(request, pk):
     else:
         form = MaterialRequestForm(instance=material_request)
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2]).order_by('-create_time')
     return render(request, 'production/material_request/form.html', {
         'form': form,
@@ -1893,7 +1974,7 @@ def material_request_edit(request, pk):
 
 def material_request_detail(request, pk):
     """领料申请详情"""
-    material_request = get_object_or_404(
+    material_request = production_object_or_404(request.user,
         MaterialRequest.objects.select_related('production_plan', 'production_task', 'created_by', 'approved_by'),
         pk=pk)
     MaterialFlowService.ensure_material_request_items(material_request)
@@ -1914,7 +1995,7 @@ def material_request_detail(request, pk):
 
 def material_request_approve(request, pk):
     """审核领料申请"""
-    material_request = get_object_or_404(MaterialRequest, pk=pk)
+    material_request = production_object_or_404(request.user, MaterialRequest, pk=pk)
     MaterialFlowService.ensure_material_request_items(material_request)
     material_request.status = 2
     material_request.approved_by = request.user
@@ -1925,7 +2006,7 @@ def material_request_approve(request, pk):
 
 def material_request_cancel(request, pk):
     """取消领料申请"""
-    material_request = get_object_or_404(MaterialRequest, pk=pk)
+    material_request = production_object_or_404(request.user, MaterialRequest, pk=pk)
     material_request.status = 5
     material_request.save()
     _saved_feedback(request, '领料申请已取消')
@@ -1962,10 +2043,10 @@ def material_issue_add(request):
         form = MaterialIssueForm()
         _initialize_form_with_query_data(form, request, {'production_plan': 'plan', 'material_request': 'request'})
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2]).order_by('-create_time')
     material_requests = list(
-        MaterialRequest.objects.filter(
+        production_record_scope(request.user, MaterialRequest).filter(
             status=2).values(
             'pk', 'code').order_by('-create_time'))
     return render(request, 'production/material_issue/form.html', {
@@ -1979,7 +2060,7 @@ def material_issue_add(request):
 @transaction.atomic
 def material_issue_edit(request, pk):
     """编辑材料出库"""
-    issue = get_object_or_404(MaterialIssue.objects.select_for_update(), pk=pk)
+    issue = production_object_or_404(request.user, MaterialIssue.objects.select_for_update(), pk=pk)
     if issue.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_issue_list')
@@ -1994,9 +2075,9 @@ def material_issue_edit(request, pk):
     else:
         form = MaterialIssueForm(instance=issue)
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2]).order_by('-create_time')
-    material_requests = MaterialRequest.objects.filter(
+    material_requests = production_record_scope(request.user, MaterialRequest).filter(
         status=2).order_by('-create_time')
     return render(request, 'production/material_issue/form.html', {
         'form': form,
@@ -2017,7 +2098,7 @@ def _posted_inventory_document(request, document, inbound=False):
 
 def material_issue_detail(request, pk):
     """材料出库详情"""
-    issue = get_object_or_404(
+    issue = production_object_or_404(request.user,
         MaterialIssue.objects.select_related('material_request', 'production_plan', 'created_by', 'approved_by'),
         pk=pk)
     item_rows = []
@@ -2040,7 +2121,7 @@ def material_issue_detail(request, pk):
 @transaction.atomic
 def material_issue_approve(request, pk):
     """审核材料出库"""
-    issue = get_object_or_404(MaterialIssue.objects.select_for_update(), pk=pk)
+    issue = production_object_or_404(request.user, MaterialIssue.objects.select_for_update(), pk=pk)
     if issue.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_issue_list')
@@ -2055,7 +2136,7 @@ def material_issue_approve(request, pk):
 @require_POST
 def material_issue_execute(request, pk):
     """执行材料出库"""
-    issue = get_object_or_404(MaterialIssue, pk=pk)
+    issue = production_object_or_404(request.user, MaterialIssue, pk=pk)
     try:
         MaterialFlowService.execute_material_issue(issue, request.user)
         _saved_feedback(request, '材料出库已执行并同步库存')
@@ -2068,7 +2149,7 @@ def material_issue_execute(request, pk):
 @transaction.atomic
 def material_issue_cancel(request, pk):
     """取消材料出库"""
-    issue = get_object_or_404(MaterialIssue.objects.select_for_update(), pk=pk)
+    issue = production_object_or_404(request.user, MaterialIssue.objects.select_for_update(), pk=pk)
     if issue.status not in (1, 2):
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_issue_list')
@@ -2108,10 +2189,10 @@ def material_return_add(request):
         form = MaterialReturnForm()
         _initialize_form_with_query_data(form, request, {'production_plan': 'plan', 'material_issue': 'issue'})
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2]).order_by('-create_time')
     material_issues = list(
-        MaterialIssue.objects.filter(
+        production_record_scope(request.user, MaterialIssue).filter(
             status=3).values(
             'pk',
             'code').order_by('-create_time'))
@@ -2126,7 +2207,7 @@ def material_return_add(request):
 @transaction.atomic
 def material_return_edit(request, pk):
     """编辑退料"""
-    material_return = get_object_or_404(MaterialReturn.objects.select_for_update(), pk=pk)
+    material_return = production_object_or_404(request.user, MaterialReturn.objects.select_for_update(), pk=pk)
     if material_return.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_return_list')
@@ -2141,9 +2222,9 @@ def material_return_edit(request, pk):
     else:
         form = MaterialReturnForm(instance=material_return)
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2]).order_by('-create_time')
-    material_issues = MaterialIssue.objects.filter(
+    material_issues = production_record_scope(request.user, MaterialIssue).filter(
         status=3).order_by('-create_time')
     return render(request, 'production/material_return/form.html', {
         'form': form,
@@ -2155,7 +2236,7 @@ def material_return_edit(request, pk):
 
 def material_return_detail(request, pk):
     """退料详情"""
-    material_return = get_object_or_404(
+    material_return = production_object_or_404(request.user,
         MaterialReturn.objects.select_related('material_issue', 'production_plan', 'created_by', 'approved_by'),
         pk=pk)
     item_rows = list(material_return.items.select_related('material_issue_item'))
@@ -2170,7 +2251,7 @@ def material_return_detail(request, pk):
 @transaction.atomic
 def material_return_approve(request, pk):
     """审核退料"""
-    material_return = get_object_or_404(MaterialReturn.objects.select_for_update(), pk=pk)
+    material_return = production_object_or_404(request.user, MaterialReturn.objects.select_for_update(), pk=pk)
     if material_return.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_return_list')
@@ -2185,7 +2266,7 @@ def material_return_approve(request, pk):
 @require_POST
 def material_return_execute(request, pk):
     """执行退料入库"""
-    material_return = get_object_or_404(MaterialReturn, pk=pk)
+    material_return = production_object_or_404(request.user, MaterialReturn, pk=pk)
     try:
         MaterialFlowService.execute_material_return(material_return, request.user)
         _saved_feedback(request, '退料已执行并同步库存')
@@ -2198,7 +2279,7 @@ def material_return_execute(request, pk):
 @transaction.atomic
 def material_return_cancel(request, pk):
     """取消退料"""
-    material_return = get_object_or_404(MaterialReturn.objects.select_for_update(), pk=pk)
+    material_return = production_object_or_404(request.user, MaterialReturn.objects.select_for_update(), pk=pk)
     if material_return.status not in (1, 2):
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_return_list')
@@ -2238,9 +2319,9 @@ def material_scrap_add(request):
         form = MaterialScrapForm()
         _initialize_form_with_query_data(form, request, {'production_plan': 'plan', 'material_issue': 'issue'})
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2, 3]).order_by('-create_time')
-    material_issues = MaterialIssue.objects.filter(
+    material_issues = production_record_scope(request.user, MaterialIssue).filter(
         status=3).order_by('-create_time')
     return render(request, 'production/material_scrap/form.html', {
         'form': form,
@@ -2253,7 +2334,7 @@ def material_scrap_add(request):
 @transaction.atomic
 def material_scrap_edit(request, pk):
     """编辑物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap.objects.select_for_update(), pk=pk)
+    material_scrap = production_object_or_404(request.user, MaterialScrap.objects.select_for_update(), pk=pk)
     if material_scrap.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_scrap_list')
@@ -2268,9 +2349,9 @@ def material_scrap_edit(request, pk):
     else:
         form = MaterialScrapForm(instance=material_scrap)
         _style_production_form(form)
-    production_plans = ProductionPlan.objects.filter(
+    production_plans = production_plan_scope(request.user).filter(
         status__in=[1, 2, 3]).order_by('-create_time')
-    material_issues = MaterialIssue.objects.filter(
+    material_issues = production_record_scope(request.user, MaterialIssue).filter(
         status=3).order_by('-create_time')
     return render(request, 'production/material_scrap/form.html', {
         'form': form,
@@ -2282,7 +2363,7 @@ def material_scrap_edit(request, pk):
 
 def material_scrap_detail(request, pk):
     """物料报废详情"""
-    material_scrap = get_object_or_404(
+    material_scrap = production_object_or_404(request.user,
         MaterialScrap.objects.select_related('material_issue', 'production_plan', 'created_by', 'approved_by'),
         pk=pk)
     MaterialFlowService.ensure_material_scrap_items(material_scrap)
@@ -2296,7 +2377,7 @@ def material_scrap_detail(request, pk):
 @transaction.atomic
 def material_scrap_approve(request, pk):
     """审核物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap.objects.select_for_update(), pk=pk)
+    material_scrap = production_object_or_404(request.user, MaterialScrap.objects.select_for_update(), pk=pk)
     if material_scrap.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_scrap_list')
@@ -2311,7 +2392,7 @@ def material_scrap_approve(request, pk):
 @require_POST
 def material_scrap_execute(request, pk):
     """执行物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap, pk=pk)
+    material_scrap = production_object_or_404(request.user, MaterialScrap, pk=pk)
     try:
         MaterialFlowService.execute_material_scrap(material_scrap, request.user)
         _saved_feedback(request, '物料报废已执行并同步库存')
@@ -2324,7 +2405,7 @@ def material_scrap_execute(request, pk):
 @transaction.atomic
 def material_scrap_cancel(request, pk):
     """取消物料报废"""
-    material_scrap = get_object_or_404(MaterialScrap.objects.select_for_update(), pk=pk)
+    material_scrap = production_object_or_404(request.user, MaterialScrap.objects.select_for_update(), pk=pk)
     if material_scrap.status not in (1, 2):
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:material_scrap_list')
@@ -2367,7 +2448,7 @@ def work_completion_report_add(request):
 
 def work_completion_report_edit(request, pk):
     """编辑完工申报"""
-    report = get_object_or_404(WorkCompletionReport, pk=pk)
+    report = production_object_or_404(request.user, WorkCompletionReport, pk=pk)
     if request.method == 'POST':
         form = WorkCompletionReportForm(request.POST, instance=report)
         _style_production_form(form)
@@ -2387,7 +2468,7 @@ def work_completion_report_edit(request, pk):
 
 def work_completion_report_approve(request, pk):
     """审核完工申报"""
-    report = get_object_or_404(WorkCompletionReport, pk=pk)
+    report = production_object_or_404(request.user, WorkCompletionReport, pk=pk)
     with transaction.atomic():
         report.status = 2
         report.approved_by = request.user
@@ -2420,7 +2501,7 @@ def work_completion_report_approve(request, pk):
 
 def work_completion_report_red_flush(request, pk):
     """红冲完工申报"""
-    report = get_object_or_404(WorkCompletionReport, pk=pk)
+    report = production_object_or_404(request.user, WorkCompletionReport, pk=pk)
     if request.method == 'POST':
         form = WorkCompletionRedFlushForm(request.POST)
         _style_production_form(form)
@@ -2476,7 +2557,7 @@ def work_completion_red_flush_add(request):
 
 def work_completion_red_flush_approve(request, pk):
     """审核完工红冲"""
-    red_flush = get_object_or_404(WorkCompletionRedFlush, pk=pk)
+    red_flush = production_object_or_404(request.user, WorkCompletionRedFlush, pk=pk)
     red_flush.status = 2
     red_flush.approved_by = request.user
     red_flush.approved_time = timezone.now()
@@ -2487,7 +2568,7 @@ def work_completion_red_flush_approve(request, pk):
 
 def work_completion_red_flush_execute(request, pk):
     """执行完工红冲"""
-    red_flush = get_object_or_404(WorkCompletionRedFlush, pk=pk)
+    red_flush = production_object_or_404(request.user, WorkCompletionRedFlush, pk=pk)
     if red_flush.status == 2:
         executed_receipt_exists = red_flush.completion_report.product_receipts.filter(status=3).exists()
         if executed_receipt_exists:
@@ -2558,7 +2639,7 @@ def product_receipt_add(request):
 @transaction.atomic
 def product_receipt_edit(request, pk):
     """编辑成品入库"""
-    receipt = get_object_or_404(ProductReceipt.objects.select_for_update(), pk=pk)
+    receipt = production_object_or_404(request.user, ProductReceipt.objects.select_for_update(), pk=pk)
     if receipt.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:product_receipt_list')
@@ -2580,7 +2661,7 @@ def product_receipt_edit(request, pk):
 
 def product_receipt_detail(request, pk):
     """成品入库详情"""
-    receipt = get_object_or_404(
+    receipt = production_object_or_404(request.user,
         ProductReceipt.objects.select_related('completion_report', 'production_plan__product', 'created_by', 'approved_by'),
         pk=pk)
     product = receipt.production_plan.product if receipt.production_plan_id else None
@@ -2598,7 +2679,7 @@ def product_receipt_detail(request, pk):
 @transaction.atomic
 def product_receipt_approve(request, pk):
     """审核成品入库"""
-    receipt = get_object_or_404(ProductReceipt.objects.select_for_update(), pk=pk)
+    receipt = production_object_or_404(request.user, ProductReceipt.objects.select_for_update(), pk=pk)
     if receipt.status != 1:
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:product_receipt_list')
@@ -2617,7 +2698,7 @@ def product_receipt_approve(request, pk):
 @require_POST
 def product_receipt_execute(request, pk):
     """执行成品入库"""
-    receipt = get_object_or_404(ProductReceipt, pk=pk)
+    receipt = production_object_or_404(request.user, ProductReceipt, pk=pk)
     try:
         MaterialFlowService.execute_product_receipt(receipt, request.user)
         _saved_feedback(request, '成品入库已执行并同步库存')
@@ -2630,7 +2711,7 @@ def product_receipt_execute(request, pk):
 @transaction.atomic
 def product_receipt_cancel(request, pk):
     """取消成品入库"""
-    receipt = get_object_or_404(ProductReceipt.objects.select_for_update(), pk=pk)
+    receipt = production_object_or_404(request.user, ProductReceipt.objects.select_for_update(), pk=pk)
     if receipt.status not in (1, 2):
         messages.error(request, '当前单据状态不允许该操作')
         return redirect('production:product_receipt_list')
@@ -2707,23 +2788,28 @@ def resource_consumption_add(request):
 
 def resource_scheduling(request):
     """智能资源调度页面"""
-    SchedulingOptimizerService()
+    SchedulingOptimizerService(user=request.user)
     today = timezone.now().date()
 
     equipment_usage = []
-    for equipment in Equipment.objects.filter(status=1).all():
-        tasks = ProductionTask.objects.filter(
+    visible_equipment = production_record_scope(request.user, Equipment)
+    visible_tasks = production_task_scope(request.user)
+    for equipment in visible_equipment.filter(status=1):
+        tasks = visible_tasks.filter(
             equipment=equipment,
             status__in=[1, 2]
         ).order_by('plan_start_time')[:5]
 
-        equipment_usage.append({'equipment': equipment, 'task_count': ProductionTask.objects.filter(
+        equipment_usage.append({'equipment': equipment, 'task_count': visible_tasks.filter(
             equipment=equipment, status__in=[1, 2]).count(), 'current_tasks': list(tasks)})
 
     user_workload = []
-    users = Admin.objects.filter(is_active=True)[:10]
+    users = filter_employees_by_department(
+        Admin.objects.filter(is_active=True), request.user).distinct()[:10]
+    if request.user.is_authenticated and not users.filter(pk=request.user.pk).exists():
+        users = list(users) + [request.user]
     for user in users:
-        active_tasks = ProductionTask.objects.filter(
+        active_tasks = visible_tasks.filter(
             assignee=user,
             status=2
         ).count()
@@ -2743,7 +2829,8 @@ def resource_scheduling(request):
         ],
         'default_start_date': today,
         'default_end_date': today + timedelta(days=14),
-        'plan_options': ProductionPlan.objects.filter(status__in=[1, 2, 3]).order_by('-plan_start_date')[:20],
+        'plan_options': production_plan_scope(request.user).filter(
+            status__in=[1, 2, 3]).order_by('-plan_start_date')[:20],
     }
     return render(request, 'production/scheduling/index.html', context)
 
@@ -2766,7 +2853,7 @@ def scheduling_optimize(request):
             else:
                 end_date = start_date + timedelta(days=30)
 
-            service = SchedulingOptimizerService()
+            service = SchedulingOptimizerService(user=request.user)
             result = service.optimize_schedule(
                 start_date=start_date,
                 end_date=end_date,
@@ -2809,7 +2896,7 @@ def scheduling_bottleneck_analysis(request):
         else:
             end_date = start_date + timedelta(days=30)
 
-        service = SchedulingOptimizerService()
+        service = SchedulingOptimizerService(user=request.user)
         analysis = service.calculate_bottleneck_analysis(start_date, end_date)
 
         return JsonResponse({
@@ -2826,9 +2913,9 @@ def scheduling_bottleneck_analysis(request):
 def scheduling_simulation(request, plan_id):
     """排程模拟"""
     try:
-        plan = get_object_or_404(ProductionPlan, pk=plan_id)
+        plan = production_object_or_404(request.user, ProductionPlan, pk=plan_id)
 
-        service = SchedulingOptimizerService()
+        service = SchedulingOptimizerService(user=request.user)
         simulation = service.simulate_schedule(plan)
 
         return JsonResponse({
@@ -2845,7 +2932,7 @@ def scheduling_simulation(request, plan_id):
 def gantt_chart_data(request):
     """获取甘特图数据"""
     try:
-        service = SchedulingOptimizerService()
+        service = SchedulingOptimizerService(user=request.user)
 
         start_date = request.GET.get('start_date')
         end_date = request.GET.get('end_date')
@@ -2883,12 +2970,12 @@ def delivery_prediction(request, plan_id=None):
     """交期达成率预测"""
     try:
         if plan_id:
-            plan = get_object_or_404(ProductionPlan, pk=plan_id)
+            plan = production_object_or_404(request.user, ProductionPlan, pk=plan_id)
             service = DeliveryPredictionService()
             prediction = service.predict_delivery_rate(plan)
             return JsonResponse({'success': True, 'prediction': prediction})
 
-        plans = ProductionPlan.objects.filter(status__in=[2, 3])
+        plans = production_plan_scope(request.user).filter(status__in=[2, 3])
         predictions = []
         service = DeliveryPredictionService()
 
@@ -2909,14 +2996,14 @@ def delivery_prediction(request, plan_id=None):
 
 def equipment_monitor_realtime(request):
     """实时设备监控页面"""
-    context = _build_equipment_monitor_context()
+    context = _build_equipment_monitor_context(request.user)
     return render(request, 'production/monitor/index.html', context)
 
 
 def equipment_status_api(request, equipment_id):
     """获取设备实时状态API"""
     try:
-        service = EquipmentMonitorService()
+        service = EquipmentMonitorService(user=request.user)
         status = service.get_equipment_status(equipment_id)
         return JsonResponse({'success': True, 'status': status})
     except Exception as e:
@@ -2926,7 +3013,7 @@ def equipment_status_api(request, equipment_id):
 def equipment_data_history(request, equipment_id):
     """获取设备历史数据"""
     try:
-        service = EquipmentMonitorService()
+        service = EquipmentMonitorService(user=request.user)
 
         start_time = request.GET.get('start_time')
         end_time = request.GET.get('end_time')
@@ -2954,7 +3041,7 @@ def equipment_data_history(request, equipment_id):
 def equipment_oee(request, equipment_id):
     """获取设备OEE"""
     try:
-        service = EquipmentMonitorService()
+        service = EquipmentMonitorService(user=request.user)
 
         start_date = request.GET.get('start_date')
         end_date = request.GET.get('end_date')
@@ -2978,7 +3065,7 @@ def equipment_oee(request, equipment_id):
 def production_progress(request, plan_id=None, task_id=None):
     """获取生产进度"""
     try:
-        service = EquipmentMonitorService()
+        service = EquipmentMonitorService(user=request.user)
         progress = service.get_production_progress(
             plan_id=plan_id, task_id=task_id)
         return JsonResponse({'success': True, 'progress': progress})
@@ -3000,6 +3087,13 @@ def alert_api(request):
 
         service = AlertRuleService()
         alerts = service.get_all_alerts(limit=50)
+        visible_equipment_ids = set(
+            production_record_scope(request.user, Equipment).values_list('pk', flat=True)
+        )
+        alerts = [
+            alert for alert in alerts
+            if alert.get('equipment_id') in visible_equipment_ids
+        ]
 
         if equipment_id:
             alerts = [a for a in alerts if a.get(
@@ -3039,6 +3133,10 @@ def alert_api(request):
 def alert_acknowledge(request, alert_id):
     """确认告警"""
     try:
+        equipment_id = str(alert_id).split('_', 1)[0]
+        if not equipment_id.isdigit() or not production_record_scope(
+                request.user, Equipment).filter(pk=int(equipment_id)).exists():
+            return JsonResponse({'success': False, 'message': '无权操作该告警'}, status=403)
         service = AlertRuleService()
         service.acknowledge_alert(alert_id, request.user.id)
         return JsonResponse({'success': True})
@@ -3048,7 +3146,7 @@ def alert_acknowledge(request, alert_id):
 
 def performance_analysis(request):
     """性能分析页面"""
-    service = ProductionStatisticsService()
+    service = ProductionStatisticsService(user=request.user)
 
     start_date = request.GET.get('start_date')
     end_date = request.GET.get('end_date')
@@ -3087,7 +3185,7 @@ def statistics_production_summary(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         summary = service.get_production_summary(
             start_date=start_date,
             end_date=end_date,
@@ -3111,7 +3209,7 @@ def statistics_production_trend(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         trend = service.get_production_trend(
             start_date=start_date,
             end_date=end_date,
@@ -3134,7 +3232,7 @@ def statistics_quality(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         quality = service.get_quality_statistics(
             start_date=start_date,
             end_date=end_date
@@ -3156,7 +3254,7 @@ def statistics_equipment_efficiency(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         efficiency = service.get_equipment_efficiency(
             start_date=start_date,
             end_date=end_date
@@ -3178,7 +3276,7 @@ def statistics_labor_efficiency(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         efficiency = service.get_labor_efficiency(
             start_date=start_date,
             end_date=end_date
@@ -3200,7 +3298,7 @@ def statistics_cost(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         cost = service.get_cost_analysis(
             start_date=start_date,
             end_date=end_date
@@ -3222,7 +3320,7 @@ def statistics_on_time_delivery(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         delivery = service.get_on_time_delivery_rate(
             start_date=start_date,
             end_date=end_date
@@ -3244,7 +3342,7 @@ def statistics_comprehensive_report(request):
         if end_date:
             end_date = datetime.strptime(end_date, '%Y-%m-%d')
 
-        service = ProductionStatisticsService()
+        service = ProductionStatisticsService(user=request.user)
         report = service.generate_comprehensive_report(
             start_date=start_date,
             end_date=end_date

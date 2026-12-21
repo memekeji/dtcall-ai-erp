@@ -5,10 +5,11 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db import models
 from django.db.models import Count, Sum
 from django.core.paginator import Paginator
 from django.http import HttpResponseRedirect, JsonResponse
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -33,9 +34,26 @@ def _page_json(request, queryset):
 
 class PayrollDashboardView(LoginRequiredMixin, View):
     def get(self, request):
-        periods = PayrollPeriod.objects.annotate(payslip_count=Count('payslips')).order_by('-year', '-month')[:6]
-        latest_period = PayrollPeriod.objects.order_by('-year', '-month').first()
+        manages_payroll = request.user.is_superuser or request.user.has_perm('user.manage_payroll')
+        period_rows = PayrollPeriod.objects.annotate(
+            payslip_count=Count('payslips') if manages_payroll else Count(
+                'payslips',
+                filter=models.Q(payslips__employee=request.user,
+                                payslips__status__in=(Payslip.STATUS_CONFIRMED, Payslip.STATUS_PAID)),
+            )
+        )
+        if not manages_payroll:
+            period_rows = period_rows.filter(
+                payslips__employee=request.user,
+                payslips__status__in=(Payslip.STATUS_CONFIRMED, Payslip.STATUS_PAID),
+            ).distinct()
+        periods = period_rows.order_by('-year', '-month')[:6]
+        latest_period = periods[0] if periods else None
         payslips = Payslip.objects.select_related('period', 'employee')
+        if not manages_payroll:
+            payslips = payslips.filter(
+                employee=request.user, status__in=(Payslip.STATUS_CONFIRMED, Payslip.STATUS_PAID),
+            )
         if latest_period:
             payslips = payslips.filter(period=latest_period)
         summary = payslips.aggregate(
@@ -55,6 +73,8 @@ class PayrollDashboardView(LoginRequiredMixin, View):
 
 class PayrollPeriodListView(LoginRequiredMixin, View):
     def get(self, request):
+        if not request.user.is_superuser and not request.user.has_perm('user.manage_payroll'):
+            return JsonResponse({'code': 403, 'msg': '无权查看工资期间'}, status=403)
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return _page_json(request, PayrollPeriod.objects.annotate(payslip_count=Count('payslips')).values(
                 'id', 'name', 'year', 'month', 'status', 'work_days', 'payslip_count'))
@@ -68,6 +88,9 @@ class PayslipListView(LoginRequiredMixin, View):
     def get(self, request, own=False):
         period_id = request.GET.get('period')
         payslips = Payslip.objects.select_related('period', 'employee').order_by('-period__year', '-period__month', 'employee_id')
+        manages_payroll = request.user.is_superuser or request.user.has_perm('user.manage_payroll')
+        if not manages_payroll:
+            own = True
         if own:
             payslips = payslips.filter(employee=request.user, status__in=(Payslip.STATUS_CONFIRMED, Payslip.STATUS_PAID))
         if period_id:
