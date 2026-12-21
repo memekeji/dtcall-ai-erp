@@ -7190,12 +7190,14 @@ class AIQueryServiceOfficeVisibilityTests(TestCase):
 
         User = get_user_model()
         user = User.objects.create_user(username='asset-query-user')
+        outsider = User.objects.create_user(username='asset-query-outsider')
 
         Asset.objects.create(
             asset_number='ASSET-REPAIR',
             name='维修电脑',
             purchase_date=date.today(),
             purchase_price=5000,
+            responsible_person=user,
             status='repair',
         )
         Asset.objects.create(
@@ -7204,6 +7206,14 @@ class AIQueryServiceOfficeVisibilityTests(TestCase):
             purchase_date=date.today(),
             purchase_price=6000,
             status='normal',
+        )
+        Asset.objects.create(
+            asset_number='ASSET-OTHER-REPAIR',
+            name='他人维修电脑',
+            purchase_date=date.today(),
+            purchase_price=7000,
+            responsible_person=outsider,
+            status='repair',
         )
 
         result = QueryService().handle_asset_list({'status': 'repair'}, user)
@@ -7229,6 +7239,7 @@ class AIQueryServiceOfficeVisibilityTests(TestCase):
             frame_number='FRM-SCRAP',
             purchase_date=date.today(),
             purchase_price=100000,
+            driver=user,
             status='scrap',
         )
         Vehicle.objects.create(
@@ -7750,6 +7761,7 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
             period_start=date.today(),
             period_end=date.today() + timedelta(days=30),
             status='reviewing',
+            created_by=user,
         )
         DemandForecastPlan.objects.create(
             name='已通过预测',
@@ -7757,6 +7769,16 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
             period_start=date.today(),
             period_end=date.today() + timedelta(days=30),
             status='approved',
+            created_by=user,
+        )
+        outsider = User.objects.create_user(username='supply-forecast-outsider')
+        DemandForecastPlan.objects.create(
+            name='他人评审中预测',
+            code='FC-OTHER-REVIEW',
+            period_start=date.today(),
+            period_end=date.today() + timedelta(days=30),
+            status='reviewing',
+            created_by=outsider,
         )
 
         result = QueryService().handle_supply_chain_forecast_list({'status': 'reviewing'}, user)
@@ -7773,8 +7795,10 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='supply-outsource-user')
 
-        OutsourceIssueOrder.objects.create(code='OS-SHORT', quantity=Decimal('10'), status='shortage')
-        OutsourceIssueOrder.objects.create(code='OS-READY', quantity=Decimal('8'), status='ready')
+        OutsourceIssueOrder.objects.create(
+            code='OS-SHORT', quantity=Decimal('10'), status='shortage', created_by=user)
+        OutsourceIssueOrder.objects.create(
+            code='OS-READY', quantity=Decimal('8'), status='ready', created_by=user)
 
         result = QueryService().handle_supply_chain_outsource_count({'status': 'shortage'}, user)
 
@@ -7788,8 +7812,10 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='supply-pr-user')
 
-        PRReviewTask.objects.create(code='PR-ABN', title='异常PR', is_abnormal=True, status='manual_review')
-        PRReviewTask.objects.create(code='PR-NORMAL', title='正常PR', is_abnormal=False, status='done')
+        PRReviewTask.objects.create(
+            code='PR-ABN', title='异常PR', is_abnormal=True, status='manual_review', created_by=user)
+        PRReviewTask.objects.create(
+            code='PR-NORMAL', title='正常PR', is_abnormal=False, status='done', created_by=user)
 
         result = QueryService().handle_supply_chain_pr_review_list({'is_abnormal': True}, user)
         codes = {item['code'] for item in result['items']}
@@ -7805,8 +7831,10 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='supply-price-user')
 
-        PriceReviewOrder.objects.create(code='PRC-EX', quoted_price=Decimal('12.5'), status='exception')
-        PriceReviewOrder.objects.create(code='PRC-OK', quoted_price=Decimal('11.0'), status='approved')
+        PriceReviewOrder.objects.create(
+            code='PRC-EX', quoted_price=Decimal('12.5'), status='exception', created_by=user)
+        PriceReviewOrder.objects.create(
+            code='PRC-OK', quoted_price=Decimal('11.0'), status='approved', created_by=user)
 
         result = QueryService().handle_supply_chain_price_review_list({'status': 'exception'}, user)
         codes = {item['code'] for item in result['items']}
@@ -7828,6 +7856,7 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
             required_date=date.today() + timedelta(days=7),
             quantity=Decimal('2'),
             status='pickup_pending',
+            requested_by=user,
         )
         SampleRequest.objects.create(
             code='SMP-CLOSE',
@@ -7835,6 +7864,7 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
             required_date=date.today() + timedelta(days=7),
             quantity=Decimal('3'),
             status='closed',
+            requested_by=user,
         )
 
         result = QueryService().handle_supply_chain_sample_count({'status': 'pickup_pending'}, user)
@@ -8173,8 +8203,11 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='expense-user')
 
-        Expense.objects.create(code='BX-001', cost=100, pay_status=0, check_status=0)
-        Expense.objects.create(code='BX-002', cost=120, pay_status=1, check_status=0)
+        Expense.objects.create(code='BX-001', cost=100, pay_status=0, check_status=0, admin_id=user.pk)
+        Expense.objects.create(code='BX-002', cost=120, pay_status=1, check_status=0, admin_id=user.pk)
+        outsider = User.objects.create_user(username='expense-outsider')
+        Expense.objects.create(
+            code='BX-OTHER', cost=130, pay_status=0, check_status=0, admin_id=outsider.pk)
 
         result = QueryService().handle_finance_expense_list({'status': 'pending_payment'}, user)
         codes = {item['code'] for item in result['items']}
@@ -8233,8 +8266,12 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='finance-receivable-user')
 
-        AccountsReceivable.objects.create(code='AR-001', amount=Decimal('1000'), status='overdue')
-        AccountsReceivable.objects.create(code='AR-002', amount=Decimal('800'), status='pending')
+        from apps.customer.models import Customer
+        customer = Customer.objects.create(name='应收范围客户', belong_uid=user.pk)
+        AccountsReceivable.objects.create(
+            code='AR-001', amount=Decimal('1000'), status='overdue', customer_id=customer.pk)
+        AccountsReceivable.objects.create(
+            code='AR-002', amount=Decimal('800'), status='pending', customer_id=customer.pk)
 
         result = QueryService().handle_finance_receivable_list({'status': 'overdue'}, user)
         codes = {item['code'] for item in result['items']}
@@ -8250,8 +8287,12 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='finance-payable-user')
 
-        AccountsPayable.objects.create(code='AP-001', amount=Decimal('1000'), status='pending')
-        AccountsPayable.objects.create(code='AP-002', amount=Decimal('800'), status='settled')
+        from apps.finance.models import Expense
+        expense = Expense.objects.create(code='AP-EXPENSE', cost=Decimal('1'), admin_id=user.pk)
+        AccountsPayable.objects.create(
+            code='AP-001', amount=Decimal('1000'), status='pending', expense_id=expense.pk)
+        AccountsPayable.objects.create(
+            code='AP-002', amount=Decimal('800'), status='settled', expense_id=expense.pk)
 
         result = QueryService().handle_finance_payable_count({'status': 'pending'}, user)
 
@@ -8317,8 +8358,10 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='expense-approved-user')
 
-        Expense.objects.create(code='BX-APPROVED', cost=100, pay_status=0, check_status=2)
-        Expense.objects.create(code='BX-PENDING', cost=120, pay_status=0, check_status=0)
+        Expense.objects.create(
+            code='BX-APPROVED', cost=100, pay_status=0, check_status=2, admin_id=user.pk)
+        Expense.objects.create(
+            code='BX-PENDING', cost=120, pay_status=0, check_status=0, admin_id=user.pk)
 
         result = QueryService().handle_finance_expense_list({'check_status': 'approved'}, user)
         codes = {item['code'] for item in result['items']}
@@ -8333,8 +8376,8 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='invoice-user')
 
-        Invoice.objects.create(code='FP-001', amount=100, open_status=0)
-        Invoice.objects.create(code='FP-002', amount=120, open_status=1)
+        Invoice.objects.create(code='FP-001', amount=100, open_status=0, admin_id=user.pk)
+        Invoice.objects.create(code='FP-002', amount=120, open_status=1, admin_id=user.pk)
 
         result = QueryService().handle_finance_invoice_list({'status': 'unissued'}, user)
         codes = {item['code'] for item in result['items']}
@@ -8349,8 +8392,10 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='invoice-partial-user')
 
-        Invoice.objects.create(code='FP-PARTIAL', amount=100, open_status=1, enter_status=1)
-        Invoice.objects.create(code='FP-FULL', amount=120, open_status=1, enter_status=2)
+        Invoice.objects.create(
+            code='FP-PARTIAL', amount=100, open_status=1, enter_status=1, admin_id=user.pk)
+        Invoice.objects.create(
+            code='FP-FULL', amount=120, open_status=1, enter_status=2, admin_id=user.pk)
 
         result = QueryService().handle_finance_invoice_list({'enter_status': 'partial'}, user)
         codes = {item['code'] for item in result['items']}
@@ -8668,6 +8713,28 @@ class AIQueryServiceCustomerOrderTaskScopeTests(TestCase):
 
 
 class AIQueryServiceNoticeAndMeetingScopeTests(TestCase):
+    def test_schedule_list_includes_authorized_department_and_excludes_other_departments(self):
+        from django.contrib.auth import get_user_model
+        from apps.ai.services.query_service import QueryService
+        from apps.oa.models import Schedule
+
+        User = get_user_model()
+        user = User.objects.create_user(
+            username='schedule-scope-user', auth_dids='10')
+        outsider = User.objects.create_user(username='schedule-outsider')
+        now = timezone.now()
+        Schedule.objects.create(
+            title='授权部门日程', start_time=now, end_time=now + timedelta(hours=1),
+            admin_id=outsider.pk, did=10)
+        Schedule.objects.create(
+            title='未授权部门日程', start_time=now, end_time=now + timedelta(hours=1),
+            admin_id=outsider.pk, did=20)
+
+        result = QueryService().handle_schedule_list({}, user)
+
+        self.assertEqual(result['total'], 1)
+        self.assertEqual({item['title'] for item in result['items']}, {'授权部门日程'})
+
     def test_notice_list_notice_type_scope_only_returns_matching_type(self):
         from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
@@ -8784,25 +8851,34 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
         self.assertEqual(names, {'铜线'})
 
     def test_stockin_list_returns_stockin_orders(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, StockIn
 
+        user = get_user_model().objects.create_user(username='stockin-list-user')
+        outsider = get_user_model().objects.create_user(username='stockin-list-outsider')
         warehouse = Warehouse.objects.create(name='主仓', code='WH-IN-001')
-        StockIn.objects.create(code='IN-001', stock_in_type='purchase', warehouse=warehouse)
+        StockIn.objects.create(
+            code='IN-001', stock_in_type='purchase', warehouse=warehouse, checker=user)
+        StockIn.objects.create(
+            code='IN-OTHER', stock_in_type='purchase', warehouse=warehouse, checker=outsider)
 
-        result = QueryService().handle_stockin_list({}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_stockin_list({}, user)
         codes = {item['stock_in_no'] for item in result['items']}
 
         self.assertEqual(codes, {'IN-001'})
 
     def test_stockout_list_returns_stockout_orders(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, StockOut
 
+        user = get_user_model().objects.create_user(username='stockout-list-user')
         warehouse = Warehouse.objects.create(name='成品仓', code='WH-OUT-001')
-        StockOut.objects.create(code='OUT-001', stock_out_type='sale', warehouse=warehouse)
+        StockOut.objects.create(
+            code='OUT-001', stock_out_type='sale', warehouse=warehouse, checker=user)
 
-        result = QueryService().handle_stockout_list({}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_stockout_list({}, user)
         codes = {item['stock_out_no'] for item in result['items']}
 
         self.assertEqual(codes, {'OUT-001'})
@@ -8860,53 +8936,69 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
         self.assertEqual(result['items'][0]['status'], '未处理')
 
     def test_stockin_list_approved_scope_only_returns_checked(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, StockIn
 
+        user = get_user_model().objects.create_user(username='stockin-approved-user')
         warehouse = Warehouse.objects.create(name='待入库仓', code='WH-IN-APP')
-        StockIn.objects.create(code='IN-APP-1', stock_in_type='purchase', warehouse=warehouse, status=2)
-        StockIn.objects.create(code='IN-APP-2', stock_in_type='purchase', warehouse=warehouse, status=3)
+        StockIn.objects.create(
+            code='IN-APP-1', stock_in_type='purchase', warehouse=warehouse, status=2, checker=user)
+        StockIn.objects.create(
+            code='IN-APP-2', stock_in_type='purchase', warehouse=warehouse, status=3, checker=user)
 
-        result = QueryService().handle_stockin_list({'status': 'approved'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_stockin_list({'status': 'approved'}, user)
         codes = {item['stock_in_no'] for item in result['items']}
 
         self.assertEqual(codes, {'IN-APP-1'})
 
     def test_stockin_list_type_scope_only_returns_matching_type(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, StockIn
 
+        user = get_user_model().objects.create_user(username='stockin-type-user')
         warehouse = Warehouse.objects.create(name='采购仓', code='WH-IN-TYPE')
-        StockIn.objects.create(code='IN-PURCHASE', stock_in_type='purchase', warehouse=warehouse)
-        StockIn.objects.create(code='IN-PRODUCTION', stock_in_type='production', warehouse=warehouse)
+        StockIn.objects.create(
+            code='IN-PURCHASE', stock_in_type='purchase', warehouse=warehouse, checker=user)
+        StockIn.objects.create(
+            code='IN-PRODUCTION', stock_in_type='production', warehouse=warehouse, checker=user)
 
-        result = QueryService().handle_stockin_list({'stock_type': 'purchase'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_stockin_list({'stock_type': 'purchase'}, user)
         codes = {item['stock_in_no'] for item in result['items']}
 
         self.assertEqual(codes, {'IN-PURCHASE'})
 
     def test_stockout_list_stocked_scope_only_returns_stocked(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, StockOut
 
+        user = get_user_model().objects.create_user(username='stockout-stocked-user')
         warehouse = Warehouse.objects.create(name='已出库仓', code='WH-OUT-STOCKED')
-        StockOut.objects.create(code='OUT-ST-1', stock_out_type='sale', warehouse=warehouse, status=3)
-        StockOut.objects.create(code='OUT-ST-2', stock_out_type='sale', warehouse=warehouse, status=2)
+        StockOut.objects.create(
+            code='OUT-ST-1', stock_out_type='sale', warehouse=warehouse, status=3, checker=user)
+        StockOut.objects.create(
+            code='OUT-ST-2', stock_out_type='sale', warehouse=warehouse, status=2, checker=user)
 
-        result = QueryService().handle_stockout_list({'status': 'stocked'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_stockout_list({'status': 'stocked'}, user)
         codes = {item['stock_out_no'] for item in result['items']}
 
         self.assertEqual(codes, {'OUT-ST-1'})
 
     def test_stockout_list_type_scope_only_returns_matching_type(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, StockOut
 
+        user = get_user_model().objects.create_user(username='stockout-type-user')
         warehouse = Warehouse.objects.create(name='销售仓', code='WH-OUT-TYPE')
-        StockOut.objects.create(code='OUT-SALE', stock_out_type='sale', warehouse=warehouse)
-        StockOut.objects.create(code='OUT-PRODUCTION', stock_out_type='production', warehouse=warehouse)
+        StockOut.objects.create(
+            code='OUT-SALE', stock_out_type='sale', warehouse=warehouse, checker=user)
+        StockOut.objects.create(
+            code='OUT-PRODUCTION', stock_out_type='production', warehouse=warehouse, checker=user)
 
-        result = QueryService().handle_stockout_list({'stock_type': 'sale'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_stockout_list({'stock_type': 'sale'}, user)
         codes = {item['stock_out_no'] for item in result['items']}
 
         self.assertEqual(codes, {'OUT-SALE'})
@@ -8985,14 +9077,18 @@ class AIQueryServiceContactDocumentPaymentBridgeTests(TestCase):
     def test_finance_income_count_last_month_scope_only_counts_last_month(self):
         from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
-        from apps.finance.models import Income
+        from apps.finance.models import Income, Invoice
 
         User = get_user_model()
         user = User.objects.create_user(username='income-last-month-user')
         now = timezone.now()
         last_month = (now.replace(day=1) - timedelta(days=1)).replace(day=15)
-        Income.objects.create(amount=100, income_date=last_month, remark='上月回款')
-        Income.objects.create(amount=200, income_date=now, remark='本月回款')
+        invoice = Invoice.objects.create(
+            code='INCOME-SCOPE-INVOICE', amount=100, admin_id=user.pk)
+        Income.objects.create(
+            amount=100, income_date=last_month, invoice_id=invoice.pk, remark='上月回款')
+        Income.objects.create(
+            amount=200, income_date=now, invoice_id=invoice.pk, remark='本月回款')
 
         result = QueryService().handle_finance_income_count({'time_range': 'last_month'}, user)
 
@@ -9001,20 +9097,31 @@ class AIQueryServiceContactDocumentPaymentBridgeTests(TestCase):
     def test_finance_order_record_list_overdue_scope_only_returns_overdue(self):
         from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
+        from apps.customer.models import Customer, CustomerOrder
         from apps.finance.models import OrderFinanceRecord
 
         User = get_user_model()
         user = User.objects.create_user(username='finance-order-user')
+        customer = Customer.objects.create(
+            name='订单范围客户', belong_uid=user.pk, delete_time=0)
+        order = CustomerOrder.objects.create(
+            customer=customer,
+            order_number='FINANCE-ORDER-001',
+            product_name='测试产品',
+            amount=Decimal('3000.00'),
+            order_date=timezone.now().date(),
+            create_user=user,
+        )
 
         OrderFinanceRecord.objects.create(
-            order_id=11,
+            order_id=order.pk,
             total_amount=Decimal('1000.00'),
             paid_amount=Decimal('200.00'),
             payment_status='overdue',
             remark='已逾期',
         )
         OrderFinanceRecord.objects.create(
-            order_id=12,
+            order_id=order.pk,
             total_amount=Decimal('2000.00'),
             paid_amount=Decimal('2000.00'),
             payment_status='paid',

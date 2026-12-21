@@ -9,6 +9,7 @@ import re
 from datetime import timedelta
 from typing import Dict, Any
 from django.db import models
+from django.db.models import Q
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import User
 from django.core.serializers.json import DjangoJSONEncoder
@@ -5127,11 +5128,123 @@ class QueryService:
         }
 
     # 财务相关处理函数
+    def _scope_finance_queryset(self, queryset, user):
+        from apps.finance.access import finance_scope
+
+        return finance_scope(user, queryset)
+
+    def _scope_supply_chain_queryset(self, queryset, user):
+        if not getattr(user, 'is_authenticated', False):
+            return queryset.none()
+        if getattr(user, 'is_superuser', False):
+            return queryset
+
+        from apps.customer.crm.permissions import authorized_department_ids
+        from apps.production.access import production_plan_scope
+
+        fields = {
+            value
+            for field in queryset.model._meta.concrete_fields
+            for value in (field.name, field.attname)
+        }
+        visibility = Q(pk__in=[])
+        for field_name in ('created_by_id', 'reviewer_id', 'engineer_id', 'requested_by_id'):
+            if field_name in fields:
+                visibility |= Q(**{field_name: user.pk})
+        if 'production_plan_id' in fields:
+            visibility |= Q(
+                production_plan_id__in=production_plan_scope(user).values('pk'))
+        if 'department_id' in fields:
+            department_ids = authorized_department_ids(user)
+            if department_ids:
+                visibility |= Q(department_id__in=department_ids)
+        return queryset.filter(visibility).distinct()
+
+    def _scope_office_queryset(self, queryset, user):
+        if not getattr(user, 'is_authenticated', False):
+            return queryset.none()
+        if getattr(user, 'is_superuser', False):
+            return queryset
+
+        from apps.customer.crm.permissions import authorized_department_ids
+
+        fields = {
+            value
+            for field in queryset.model._meta.concrete_fields
+            for value in (field.name, field.attname)
+        }
+        visibility = Q(pk__in=[])
+        for field_name in ('responsible_person_id', 'driver_id', 'reporter_id',
+                           'repair_person_id', 'operator_id', 'keeper_id',
+                           'applicant_id', 'approver_id'):
+            if field_name in fields:
+                visibility |= Q(**{field_name: user.pk})
+        model_name = queryset.model._meta.model_name
+        if model_name == 'assetrepair':
+            visibility |= Q(asset__responsible_person_id=user.pk)
+        elif model_name in {'vehiclemaintenance', 'vehiclefee', 'vehicleoil'}:
+            visibility |= Q(vehicle__driver_id=user.pk)
+        elif model_name == 'sealapplication':
+            visibility |= Q(seal__keeper_id=user.pk)
+        department_ids = authorized_department_ids(user)
+        if 'department_id' in fields and department_ids:
+            visibility |= Q(department_id__in=department_ids)
+        return queryset.filter(visibility).distinct()
+
+    def _scope_inventory_movement_queryset(self, queryset, user, *, include_return_links=True):
+        """Limit stock documents through their business owner or operator."""
+        if not getattr(user, 'is_authenticated', False):
+            return queryset.none()
+        if getattr(user, 'is_superuser', False):
+            return queryset
+
+        from apps.customer.crm.permissions import customer_scope
+        from apps.finance.access import finance_scope
+        from apps.inventory.models import PurchaseOrder, SalesOrder, StockIn, StockOut
+        from apps.production.access import production_plan_scope, production_task_scope
+
+        fields = {
+            value
+            for field in queryset.model._meta.concrete_fields
+            for value in (field.name, field.attname)
+        }
+        visibility = Q(pk__in=[])
+        for field_name in ('checker_id', 'stocker_id'):
+            if field_name in fields:
+                visibility |= Q(**{field_name: user.pk})
+        if 'production_plan_id' in fields:
+            visibility |= Q(
+                production_plan_id__in=production_plan_scope(user).values('pk'))
+        if 'production_task_id' in fields:
+            visibility |= Q(
+                production_task_id__in=production_task_scope(user).values('pk'))
+        if 'purchase_order_id' in fields:
+            visibility |= Q(
+                purchase_order_id__in=finance_scope(
+                    user, PurchaseOrder.objects.all()).values('pk'))
+        if 'sales_order_id' in fields:
+            sales_orders = SalesOrder.objects.filter(
+                Q(creator_id=user.pk) |
+                Q(customer_id__in=customer_scope(user).values('pk'))
+            )
+            visibility |= Q(sales_order_id__in=sales_orders.values('pk'))
+        if include_return_links:
+            if queryset.model is StockIn and 'return_stock_out_id' in fields:
+                source = self._scope_inventory_movement_queryset(
+                    StockOut.objects.all(), user, include_return_links=False)
+                visibility |= Q(return_stock_out_id__in=source.values('pk'))
+            elif queryset.model is StockOut and 'return_stock_in_id' in fields:
+                source = self._scope_inventory_movement_queryset(
+                    StockIn.objects.all(), user, include_return_links=False)
+                visibility |= Q(return_stock_in_id__in=source.values('pk'))
+        return queryset.filter(visibility).distinct()
+
     def handle_finance_expense_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理报销数量查询"""
         from apps.finance.models import Expense
-        queryset = self._apply_finance_expense_filters(Expense.objects.all(), entities)
+        queryset = self._apply_finance_expense_filters(
+            self._scope_finance_queryset(Expense.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5143,7 +5256,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理报销列表查询"""
         from apps.finance.models import Expense
-        queryset = self._apply_finance_expense_filters(Expense.objects.all(), entities)
+        queryset = self._apply_finance_expense_filters(
+            self._scope_finance_queryset(Expense.objects.all(), user), entities)
         expenses = queryset[self._page_slice(entities)]
         expense_list = [{
             'id': expense.id,
@@ -5164,7 +5278,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import Expense
 
-        queryset = self._apply_finance_expense_filters(Expense.objects.all(), entities)
+        queryset = self._apply_finance_expense_filters(
+            self._scope_finance_queryset(Expense.objects.all(), user), entities)
         total_cost = queryset.aggregate(total=models.Sum('cost'))['total'] or 0
         return {
             'type': 'sum',
@@ -5178,7 +5293,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理发票数量查询"""
         from apps.finance.models import Invoice
-        queryset = self._apply_finance_invoice_filters(Invoice.objects.all(), entities)
+        queryset = self._apply_finance_invoice_filters(
+            self._scope_finance_queryset(Invoice.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5190,7 +5306,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理发票列表查询"""
         from apps.finance.models import Invoice
-        queryset = self._apply_finance_invoice_filters(Invoice.objects.all(), entities)
+        queryset = self._apply_finance_invoice_filters(
+            self._scope_finance_queryset(Invoice.objects.all(), user), entities)
         invoices = queryset[self._page_slice(entities)]
         invoice_list = [{
             'id': invoice.id,
@@ -5211,7 +5328,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理回款数量查询"""
         from apps.finance.models import Income
-        queryset = self._apply_datetime_range_filter(Income.objects.all(), entities, 'income_date')
+        queryset = self._apply_datetime_range_filter(
+            self._scope_finance_queryset(Income.objects.all(), user), entities, 'income_date')
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -5222,7 +5340,9 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理回款列表查询"""
         from apps.finance.models import Income
-        incomes = self._apply_datetime_range_filter(Income.objects.all(), entities, 'income_date')[self._page_slice(entities)]
+        scoped_income = self._scope_finance_queryset(Income.objects.all(), user)
+        incomes = self._apply_datetime_range_filter(
+            scoped_income, entities, 'income_date')[self._page_slice(entities)]
         income_list = [{
             'id': income.id,
             'invoice_code': getattr(getattr(income, 'invoice', None), 'code', ''),
@@ -5232,7 +5352,8 @@ class QueryService:
         return {
             'type': 'list',
             'items': income_list,
-            'total': self._apply_datetime_range_filter(Income.objects.all(), entities, 'income_date').count(),
+            'total': self._apply_datetime_range_filter(
+                scoped_income, entities, 'income_date').count(),
             'data_type': 'finance_income'
         }
 
@@ -5240,7 +5361,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理订单财务记录数量查询"""
         from apps.finance.models import OrderFinanceRecord
-        count = self._filter_finance_order_record_queryset(OrderFinanceRecord.objects.all(), entities).count()
+        count = self._filter_finance_order_record_queryset(
+            self._scope_finance_queryset(OrderFinanceRecord.objects.all(), user), entities).count()
         return {
             'type': 'count',
             'value': count,
@@ -5251,7 +5373,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理订单财务记录列表查询"""
         from apps.finance.models import OrderFinanceRecord
-        queryset = self._filter_finance_order_record_queryset(OrderFinanceRecord.objects.all(), entities)
+        queryset = self._filter_finance_order_record_queryset(
+            self._scope_finance_queryset(OrderFinanceRecord.objects.all(), user), entities)
         records = queryset[self._page_slice(entities)]
         record_list = [{
             'id': record.id,
@@ -5270,56 +5393,73 @@ class QueryService:
     def handle_finance_account_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import FinanceAccount
-        queryset = self._apply_advanced_finance_filters(FinanceAccount.objects.all(), entities, 'finance_account')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(FinanceAccount.objects.all(), user),
+            entities, 'finance_account')
         return self._build_advanced_finance_count(queryset, 'finance_account', entities)
 
     def handle_finance_account_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import FinanceAccount
-        queryset = self._apply_advanced_finance_filters(FinanceAccount.objects.all(), entities, 'finance_account')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(FinanceAccount.objects.all(), user),
+            entities, 'finance_account')
         return self._build_advanced_finance_list(queryset, 'finance_account', entities)
 
     def handle_finance_budget_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import FinanceBudget
-        queryset = self._apply_advanced_finance_filters(FinanceBudget.objects.all(), entities, 'finance_budget')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(FinanceBudget.objects.all(), user),
+            entities, 'finance_budget')
         return self._build_advanced_finance_count(queryset, 'finance_budget', entities)
 
     def handle_finance_budget_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import FinanceBudget
-        queryset = self._apply_advanced_finance_filters(FinanceBudget.objects.all(), entities, 'finance_budget')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(FinanceBudget.objects.all(), user),
+            entities, 'finance_budget')
         return self._build_advanced_finance_list(queryset, 'finance_budget', entities)
 
     def handle_finance_receivable_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import AccountsReceivable
-        queryset = self._apply_advanced_finance_filters(AccountsReceivable.objects.all(), entities, 'finance_receivable')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(AccountsReceivable.objects.all(), user),
+            entities, 'finance_receivable')
         return self._build_advanced_finance_count(queryset, 'finance_receivable', entities)
 
     def handle_finance_receivable_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import AccountsReceivable
-        queryset = self._apply_advanced_finance_filters(AccountsReceivable.objects.all(), entities, 'finance_receivable')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(AccountsReceivable.objects.all(), user),
+            entities, 'finance_receivable')
         return self._build_advanced_finance_list(queryset, 'finance_receivable', entities)
 
     def handle_finance_payable_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import AccountsPayable
-        queryset = self._apply_advanced_finance_filters(AccountsPayable.objects.all(), entities, 'finance_payable')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(AccountsPayable.objects.all(), user),
+            entities, 'finance_payable')
         return self._build_advanced_finance_count(queryset, 'finance_payable', entities)
 
     def handle_finance_payable_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import AccountsPayable
-        queryset = self._apply_advanced_finance_filters(AccountsPayable.objects.all(), entities, 'finance_payable')
+        queryset = self._apply_advanced_finance_filters(
+            self._scope_finance_queryset(AccountsPayable.objects.all(), user),
+            entities, 'finance_payable')
         return self._build_advanced_finance_list(queryset, 'finance_payable', entities)
 
     def handle_finance_bank_transaction_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import BankTransaction
         queryset = self._apply_advanced_finance_filters(
-            BankTransaction.objects.select_related('account').all(),
+            self._scope_finance_queryset(
+                BankTransaction.objects.select_related('account').all(), user),
             entities,
             'finance_bank_transaction',
         )
@@ -5329,7 +5469,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import BankTransaction
         queryset = self._apply_advanced_finance_filters(
-            BankTransaction.objects.select_related('account').all(),
+            self._scope_finance_queryset(
+                BankTransaction.objects.select_related('account').all(), user),
             entities,
             'finance_bank_transaction',
         )
@@ -5407,7 +5548,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import DemandForecastPlan
         queryset = self._apply_supply_chain_filters(
-            DemandForecastPlan.objects.select_related('product').all(),
+            self._scope_supply_chain_queryset(
+                DemandForecastPlan.objects.select_related('product').all(), user),
             entities,
             'supply_chain_forecast',
         )
@@ -5417,7 +5559,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import DemandForecastPlan
         queryset = self._apply_supply_chain_filters(
-            DemandForecastPlan.objects.select_related('product').all(),
+            self._scope_supply_chain_queryset(
+                DemandForecastPlan.objects.select_related('product').all(), user),
             entities,
             'supply_chain_forecast',
         )
@@ -5427,7 +5570,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import OutsourceIssueOrder
         queryset = self._apply_supply_chain_filters(
-            OutsourceIssueOrder.objects.select_related('product', 'supplier').all(),
+            self._scope_supply_chain_queryset(
+                OutsourceIssueOrder.objects.select_related('product', 'supplier').all(), user),
             entities,
             'supply_chain_outsource',
         )
@@ -5437,7 +5581,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import OutsourceIssueOrder
         queryset = self._apply_supply_chain_filters(
-            OutsourceIssueOrder.objects.select_related('product', 'supplier').all(),
+            self._scope_supply_chain_queryset(
+                OutsourceIssueOrder.objects.select_related('product', 'supplier').all(), user),
             entities,
             'supply_chain_outsource',
         )
@@ -5446,20 +5591,25 @@ class QueryService:
     def handle_supply_chain_pr_review_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import PRReviewTask
-        queryset = self._apply_supply_chain_filters(PRReviewTask.objects.all(), entities, 'supply_chain_pr_review')
+        queryset = self._apply_supply_chain_filters(
+            self._scope_supply_chain_queryset(PRReviewTask.objects.all(), user),
+            entities, 'supply_chain_pr_review')
         return self._build_supply_chain_count(queryset, 'supply_chain_pr_review', entities)
 
     def handle_supply_chain_pr_review_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import PRReviewTask
-        queryset = self._apply_supply_chain_filters(PRReviewTask.objects.all(), entities, 'supply_chain_pr_review')
+        queryset = self._apply_supply_chain_filters(
+            self._scope_supply_chain_queryset(PRReviewTask.objects.all(), user),
+            entities, 'supply_chain_pr_review')
         return self._build_supply_chain_list(queryset, 'supply_chain_pr_review', entities)
 
     def handle_supply_chain_price_review_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import PriceReviewOrder
         queryset = self._apply_supply_chain_filters(
-            PriceReviewOrder.objects.select_related('inventory_item', 'supplier').all(),
+            self._scope_supply_chain_queryset(
+                PriceReviewOrder.objects.select_related('inventory_item', 'supplier').all(), user),
             entities,
             'supply_chain_price_review',
         )
@@ -5469,7 +5619,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import PriceReviewOrder
         queryset = self._apply_supply_chain_filters(
-            PriceReviewOrder.objects.select_related('inventory_item', 'supplier').all(),
+            self._scope_supply_chain_queryset(
+                PriceReviewOrder.objects.select_related('inventory_item', 'supplier').all(), user),
             entities,
             'supply_chain_price_review',
         )
@@ -5479,7 +5630,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import SampleRequest
         queryset = self._apply_supply_chain_filters(
-            SampleRequest.objects.select_related('supplier', 'engineer').all(),
+            self._scope_supply_chain_queryset(
+                SampleRequest.objects.select_related('supplier', 'engineer').all(), user),
             entities,
             'supply_chain_sample',
         )
@@ -5489,7 +5641,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.supply_chain.models import SampleRequest
         queryset = self._apply_supply_chain_filters(
-            SampleRequest.objects.select_related('supplier', 'engineer').all(),
+            self._scope_supply_chain_queryset(
+                SampleRequest.objects.select_related('supplier', 'engineer').all(), user),
             entities,
             'supply_chain_sample',
         )
@@ -6028,7 +6181,8 @@ class QueryService:
     def handle_stockin_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.inventory.models import StockIn
-        queryset = self._apply_stock_movement_filters(StockIn.objects.all(), entities)
+        queryset = self._apply_stock_movement_filters(
+            self._scope_inventory_movement_queryset(StockIn.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6039,7 +6193,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.inventory.models import StockIn
         queryset = self._apply_stock_movement_filters(
-            StockIn.objects.select_related('warehouse', 'supplier').order_by('-create_time'),
+            self._scope_inventory_movement_queryset(
+                StockIn.objects.select_related('warehouse', 'supplier').order_by('-create_time'), user),
             entities,
         )
         items = [{
@@ -6062,7 +6217,8 @@ class QueryService:
     def handle_stockout_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.inventory.models import StockOut
-        queryset = self._apply_stock_movement_filters(StockOut.objects.all(), entities)
+        queryset = self._apply_stock_movement_filters(
+            self._scope_inventory_movement_queryset(StockOut.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6073,7 +6229,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.inventory.models import StockOut
         queryset = self._apply_stock_movement_filters(
-            StockOut.objects.select_related('warehouse', 'customer').order_by('-create_time'),
+            self._scope_inventory_movement_queryset(
+                StockOut.objects.select_related('warehouse', 'customer').order_by('-create_time'), user),
             entities,
         )
         items = [{
@@ -6256,7 +6413,9 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import Asset
 
-        queryset = self._apply_office_status_filters(Asset.objects.all(), entities, {'normal', 'repair', 'scrap', 'lost'})
+        queryset = self._apply_office_status_filters(
+            self._scope_office_queryset(Asset.objects.all(), user),
+            entities, {'normal', 'repair', 'scrap', 'lost'})
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6268,7 +6427,9 @@ class QueryService:
         from apps.system.models import Asset
 
         queryset = self._apply_office_status_filters(
-            Asset.objects.select_related('category', 'brand', 'responsible_person', 'department'),
+            self._scope_office_queryset(
+                Asset.objects.select_related('category', 'brand', 'responsible_person', 'department'),
+                user),
             entities,
             {'normal', 'repair', 'scrap', 'lost'},
         )
@@ -6364,7 +6525,9 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import Vehicle
 
-        queryset = self._apply_office_status_filters(Vehicle.objects.all(), entities, {'normal', 'repair', 'scrap'})
+        queryset = self._apply_office_status_filters(
+            self._scope_office_queryset(Vehicle.objects.all(), user),
+            entities, {'normal', 'repair', 'scrap'})
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6376,7 +6539,7 @@ class QueryService:
         from apps.system.models import Vehicle
 
         queryset = self._apply_office_status_filters(
-            Vehicle.objects.select_related('driver'),
+            self._scope_office_queryset(Vehicle.objects.select_related('driver'), user),
             entities,
             {'normal', 'repair', 'scrap'},
         )
@@ -6403,7 +6566,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import AssetRepair
 
-        queryset = self._apply_asset_repair_filters(AssetRepair.objects.all(), entities)
+        queryset = self._apply_asset_repair_filters(
+            self._scope_office_queryset(AssetRepair.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6415,7 +6579,8 @@ class QueryService:
         from apps.system.models import AssetRepair
 
         queryset = self._apply_asset_repair_filters(
-            AssetRepair.objects.select_related('asset', 'reporter', 'repair_person'),
+            self._scope_office_queryset(
+                AssetRepair.objects.select_related('asset', 'reporter', 'repair_person'), user),
             entities,
         )
         items = [{
@@ -6441,7 +6606,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import VehicleMaintenance
 
-        queryset = self._apply_vehicle_maintenance_filters(VehicleMaintenance.objects.all(), entities)
+        queryset = self._apply_vehicle_maintenance_filters(
+            self._scope_office_queryset(VehicleMaintenance.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6453,7 +6619,8 @@ class QueryService:
         from apps.system.models import VehicleMaintenance
 
         queryset = self._apply_vehicle_maintenance_filters(
-            VehicleMaintenance.objects.select_related('vehicle', 'operator'),
+            self._scope_office_queryset(
+                VehicleMaintenance.objects.select_related('vehicle', 'operator'), user),
             entities,
         )
         items = [{
@@ -6478,7 +6645,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import VehicleFee
 
-        queryset = self._apply_vehicle_fee_filters(VehicleFee.objects.all(), entities)
+        queryset = self._apply_vehicle_fee_filters(
+            self._scope_office_queryset(VehicleFee.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6490,7 +6658,8 @@ class QueryService:
         from apps.system.models import VehicleFee
 
         queryset = self._apply_vehicle_fee_filters(
-            VehicleFee.objects.select_related('vehicle', 'operator'),
+            self._scope_office_queryset(
+                VehicleFee.objects.select_related('vehicle', 'operator'), user),
             entities,
         )
         items = [{
@@ -6513,9 +6682,10 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import VehicleOil
 
+        queryset = self._scope_office_queryset(VehicleOil.objects.all(), user)
         return {
             'type': 'count',
-            'value': VehicleOil.objects.count(),
+            'value': queryset.count(),
             'data_type': 'vehicle_oil'
         }
 
@@ -6523,7 +6693,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import VehicleOil
 
-        queryset = VehicleOil.objects.select_related('vehicle', 'operator')
+        queryset = self._scope_office_queryset(
+            VehicleOil.objects.select_related('vehicle', 'operator'), user)
         items = [{
             'id': item.id,
             'license_plate': item.vehicle.license_plate if item.vehicle else '',
@@ -6545,7 +6716,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import Seal
 
-        queryset = self._apply_seal_filters(Seal.objects.all(), entities)
+        queryset = self._apply_seal_filters(
+            self._scope_office_queryset(Seal.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6556,7 +6728,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import Seal
 
-        queryset = self._apply_seal_filters(Seal.objects.select_related('keeper'), entities)
+        queryset = self._apply_seal_filters(
+            self._scope_office_queryset(Seal.objects.select_related('keeper'), user), entities)
         items = [{
             'id': item.id,
             'name': item.name,
@@ -6577,7 +6750,8 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.system.models import SealApplication
 
-        queryset = self._apply_seal_application_filters(SealApplication.objects.all(), entities)
+        queryset = self._apply_seal_application_filters(
+            self._scope_office_queryset(SealApplication.objects.all(), user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6589,7 +6763,8 @@ class QueryService:
         from apps.system.models import SealApplication
 
         queryset = self._apply_seal_application_filters(
-            SealApplication.objects.select_related('seal', 'applicant', 'approver'),
+            self._scope_office_queryset(
+                SealApplication.objects.select_related('seal', 'applicant', 'approver'), user),
             entities,
         )
         items = [{
@@ -8679,7 +8854,13 @@ class QueryService:
     def _filter_schedule_queryset(self, queryset, user):
         if getattr(user, 'is_superuser', False):
             return queryset
-        return queryset.filter(admin_id=getattr(user, 'id', None))
+        from apps.customer.crm.permissions import authorized_department_ids
+
+        visibility = Q(admin_id=getattr(user, 'id', None))
+        department_ids = authorized_department_ids(user)
+        if department_ids:
+            visibility |= Q(did__in=department_ids)
+        return queryset.filter(visibility)
 
     def _apply_disk_filters(self, queryset, entities, user):
         from django.db.models import Q
