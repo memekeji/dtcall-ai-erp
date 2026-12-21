@@ -1,37 +1,18 @@
 from __future__ import annotations
 
-from django.contrib.auth.decorators import user_passes_test
+from functools import wraps
 
-_MANAGE_PERMISSIONS = ('user.change_config',)
-_VIEW_PERMISSIONS = (*_MANAGE_PERMISSIONS, 'user.view_config')
-
-
-def _can_access_update_center(user, permissions) -> bool:
-    if not getattr(user, "is_authenticated", False):
-        return False
-    if getattr(user, "is_superuser", False):
-        return True
-    has_perm = getattr(user, "has_perm", None)
-    if not callable(has_perm):
-        return False
-    return any(has_perm(permission) for permission in permissions)
+from django.http import JsonResponse
 
 
-def can_view_update_center(user) -> bool:
-    return _can_access_update_center(user, _VIEW_PERMISSIONS)
+def can_access_update_center(user) -> bool:
+    return bool(user.is_authenticated and user.is_superuser)
 
 
-def can_manage_update_center(user) -> bool:
-    return _can_access_update_center(user, _MANAGE_PERMISSIONS)
-
-
-def _update_access_required(permissions):
-    def decorate(view):
-        wrapped = user_passes_test(lambda user: _can_access_update_center(user, permissions))(view)
-        wrapped.permission_required = permissions
-        return wrapped
-    return decorate
-
-
-update_center_view_required = _update_access_required(_VIEW_PERMISSIONS)
-update_center_manage_required = _update_access_required(_MANAGE_PERMISSIONS)
+def update_center_required(view):
+    @wraps(view)
+    def wrapped(request, *args, **kwargs):
+        if not can_access_update_center(request.user):
+            return JsonResponse({'success': False, 'error': '仅超级管理员可以访问更新中心。'}, status=403)
+        return view(request, *args, **kwargs)
+    return wrapped

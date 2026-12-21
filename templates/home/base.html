@@ -1638,7 +1638,7 @@
     </style>
     {% block extra_css %}{% endblock %}
 </head>
-<body data-update-manageable="{% if APP_UPDATE_ADMIN_MANAGEABLE %}true{% else %}false{% endif %}">
+<body data-update-manageable="{% if APP_UPDATE_ADMIN_VISIBLE %}true{% else %}false{% endif %}">
     <script>
         // 检测是否在iframe中并添加相应类
         const isInIframe = {{ is_embedded|yesno:'true,false' }} || window !== window.top;
@@ -1748,6 +1748,7 @@
             <ul class="layui-nav layui-nav-tree" lay-filter="main-menu" lay-accordion>
                 {% include 'home/_sidebar_menu.html' with database_menus=database_menus %}
             </ul>
+            {% if APP_UPDATE_ADMIN_VISIBLE %}
             <!-- 版本信息 & 在线更新 -->
             <div class="sidebar-version-footer" id="sidebarVersionFooter">
                 <div class="version-info-row">
@@ -1755,7 +1756,6 @@
                     <span class="version-value" id="currentVersion">v{{ APP_VERSION }}</span>
                     <span class="version-commit" id="currentCommit" title="提交 {{ APP_COMMIT }}">{{ APP_COMMIT|slice:":7" }}</span>
                 </div>
-                {% if APP_UPDATE_ADMIN_VISIBLE %}
                 <div class="version-actions" id="versionActions" style="display:none;">
                     <button class="version-btn version-btn-check" id="btnCheckUpdate" title="检查更新">
                         <i class="layui-icon layui-icon-refresh"></i>
@@ -1776,12 +1776,8 @@
                     <span class="version-status-text" id="versionStatusText">已是最新</span>
                     {% endif %}
                 </div>
-                {% else %}
-                <div class="version-status" id="versionStatus">
-                    <span class="version-status-text" id="versionStatusText">{{ APP_UPDATE_INFO.update_available|yesno:'有新版本,已是最新' }}</span>
-                </div>
-                {% endif %}
             </div>
+            {% endif %}
         </div>
 
         <!-- 主体内容 -->
@@ -2739,8 +2735,9 @@
     {% block extra_js %}{% endblock %}
 
     {% if not is_embedded %}
-    <script src="{% static 'js/update.js' %}"></script>
     {% if request.user.is_authenticated %}{% include 'config/deployment_prompt.html' %}{% endif %}
+    {% if APP_UPDATE_ADMIN_VISIBLE %}
+    <script src="{% static 'js/update.js' %}"></script>
 
     <!-- 更新日记弹窗 -->
     <div class="changelog-overlay" id="changelogOverlay" style="display:none;">
@@ -2763,6 +2760,7 @@
             </div>
         </div>
     </div>
+    {% endif %}
     {% endif %}
 </body>
 </html>

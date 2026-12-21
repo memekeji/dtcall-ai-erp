@@ -840,7 +840,7 @@ class UpdateCenterPermissionTests(TestCase):
     @patch('apps.system.version_service.check_for_updates')
     @patch('apps.system.version_service.get_current_commit')
     @patch('apps.system.version_service.get_current_version')
-    def test_system_version_marks_config_admin_as_update_admin(
+    def test_system_version_hides_update_center_from_config_admin(
         self,
         mock_get_current_version,
         mock_get_current_commit,
@@ -860,7 +860,8 @@ class UpdateCenterPermissionTests(TestCase):
 
         context = system_version(request)
 
-        self.assertTrue(context['APP_UPDATE_ADMIN_VISIBLE'])
+        self.assertFalse(context['APP_UPDATE_ADMIN_VISIBLE'])
+        mock_cache.get.assert_called_once_with('system_version_identity')
 
     @patch('apps.system.version_service.check_for_updates')
     @patch('apps.system.version_service.get_current_commit')

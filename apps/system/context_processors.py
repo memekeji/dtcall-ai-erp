@@ -635,7 +635,7 @@ def embedded_page(request):
 
 def system_version(request):
     from apps.system.version_service import get_current_version, get_current_commit
-    from apps.system.update_permissions import can_view_update_center, can_manage_update_center
+    from apps.system.update_permissions import can_access_update_center
     identity = cache.get('system_version_identity')
     if identity is None:
         identity = {
@@ -646,17 +646,15 @@ def system_version(request):
 
     ver = identity['version']
     commit = identity['commit']
-    can_view_update = can_view_update_center(request.user)
-    can_manage_update = can_manage_update_center(request.user)
+    can_access_update = can_access_update_center(request.user)
 
     update_info = {'update_available': False}
-    if getattr(request.user, 'is_authenticated', False) and can_view_update:
+    if can_access_update:
         # 更新中心仅在用户显式检查更新时访问，不能阻塞任意业务页面渲染。
         update_info = cache.get('system_version_check') or update_info
     return {
         'APP_VERSION': ver,
         'APP_COMMIT': commit,
         'APP_UPDATE_INFO': update_info,
-        'APP_UPDATE_ADMIN_VISIBLE': can_view_update,
-        'APP_UPDATE_ADMIN_MANAGEABLE': can_manage_update,
+        'APP_UPDATE_ADMIN_VISIBLE': can_access_update,
     }

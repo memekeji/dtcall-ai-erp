@@ -13,9 +13,7 @@ from django.contrib import messages
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods, require_POST
 from django.contrib.auth.decorators import user_passes_test
-from apps.system.update_permissions import (
-    can_manage_update_center, update_center_manage_required, update_center_view_required,
-)
+from apps.system.update_permissions import update_center_required
 superuser_required = user_passes_test(lambda u: u.is_superuser)
 from apps.system.decorators.module_check import module_active_required
 from django.core.paginator import Paginator
@@ -1451,7 +1449,7 @@ def department_page(request):
 # ============================================================================
 
 @login_required
-@update_center_view_required
+@update_center_required
 @require_http_methods(['GET'])
 def version_info_api(request):
     """Return current version, commit, and latest available update info."""
@@ -1474,7 +1472,7 @@ def version_info_api(request):
         }
 
     baota = uses_baota_agent()
-    rollback_info = get_rollback_info() if not baota and can_manage_update_center(request.user) else None
+    rollback_info = get_rollback_info() if not baota else None
 
     return JsonResponse({
         'success': True,
@@ -1502,7 +1500,7 @@ def version_info_api(request):
 
 
 @login_required
-@update_center_manage_required
+@update_center_required
 @require_http_methods(['POST'])
 def update_backup_api(request):
     """Create a pre-update database backup."""
@@ -1517,7 +1515,7 @@ def update_backup_api(request):
 
 
 @login_required
-@update_center_manage_required
+@update_center_required
 @require_http_methods(['POST'])
 def update_execute_api(request):
     """Execute the online update to the latest (or specified) version.
@@ -1547,7 +1545,7 @@ def update_execute_api(request):
 
 
 @login_required
-@update_center_manage_required
+@update_center_required
 @require_http_methods(['GET'])
 def baota_update_status_api(request):
     from apps.system.update_agent import baota_job_status
@@ -1561,7 +1559,7 @@ def baota_update_status_api(request):
 
 
 @login_required
-@update_center_manage_required
+@update_center_required
 @require_http_methods(['POST'])
 def update_import_package_api(request):
     """Import an offline ZIP package from a local path or uploaded file for update."""
@@ -1609,7 +1607,7 @@ def update_import_package_api(request):
 
 
 @login_required
-@update_center_manage_required
+@update_center_required
 @require_http_methods(['POST'])
 def update_rollback_api(request):
     """Rollback to the version saved before the last update."""
