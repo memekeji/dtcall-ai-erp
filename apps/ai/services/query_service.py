@@ -3631,10 +3631,11 @@ class QueryService:
             entities: Dict[str, Any],
             user: User,
             query_plan: Dict[str, Any]) -> Dict[str, Any]:
+        from apps.inventory.access import warehouse_scope
         from apps.inventory.models import Inventory, InventoryAlert, StockIn, StockOut, Warehouse
 
         warehouse_queryset = self._apply_warehouse_filters(
-            Warehouse.objects.all(), entities
+            warehouse_scope(user, Warehouse.objects.all()), entities
         ).order_by('code')
         page, page_size, warehouses, scan_relations = self._paginate_composite_queryset(
             warehouse_queryset, entities, query_plan
@@ -4694,6 +4695,7 @@ class QueryService:
     def handle_customer_detail(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         """处理客户详情查询，包括关联的订单、合同、发票等"""
+        from apps.customer.crm.permissions import customer_scope
         from apps.customer.models import Customer, CustomerOrder, CustomerInvoice
         from apps.contract.models import Contract
         from django.db import models
@@ -4708,9 +4710,7 @@ class QueryService:
             }
 
         # 构建查询集，考虑用户权限
-        customer_queryset = Customer.objects.all()
-        if not user.is_superuser:
-            customer_queryset = customer_queryset.filter(belong_uid=user.id)
+        customer_queryset = customer_scope(user)
 
         # 查找客户
         customer = customer_queryset.filter(
@@ -4722,21 +4722,28 @@ class QueryService:
                 'data_type': 'customer'
             }
 
+        primary_contact = customer.contacts.filter(is_primary=True).first()
+
         # 获取客户的所有订单
         orders = CustomerOrder.objects.filter(
-            customer=customer).order_by('-order_date')
+            customer=customer, delete_time=0).order_by('-order_date', '-pk')
         order_list = [{
             'order_id': order.id,
             'order_number': order.order_number,
             'amount': order.amount,
             'status': order.status,
             'order_date': order.order_date.strftime('%Y-%m-%d %H:%M:%S') if order.order_date else '',
-            'delivery_date': order.delivery_date.strftime('%Y-%m-%d') if order.delivery_date else ''
+            'delivery_date': (
+                getattr(order, 'delivery_date', None).strftime('%Y-%m-%d')
+                if getattr(order, 'delivery_date', None) else '')
         } for order in orders]
 
-        # 获取客户的所有合同
-        contracts = Contract.objects.filter(
-            customer__icontains=customer.name).order_by('-sign_time')
+        contract_link = models.Q(customer_id=customer.pk)
+        if customer.name and not Customer.objects.filter(
+                name=customer.name).exclude(pk=customer.pk).exists():
+            contract_link |= models.Q(customer_id=0, customer=customer.name)
+        contracts = self._filter_contract_queryset(
+            Contract.objects.filter(contract_link), user).order_by('-sign_time', '-pk')
         import time
         contract_list = [
             {
@@ -4751,13 +4758,13 @@ class QueryService:
 
         # 获取客户的所有发票
         invoices = CustomerInvoice.objects.filter(
-            customer=customer).order_by('-issue_date')
+            customer=customer, delete_time=0).order_by('-invoice_date', '-pk')
         invoice_list = [{
             'invoice_id': invoice.id,
-            'invoice_no': invoice.invoice_no,
+            'invoice_no': invoice.invoice_number,
             'amount': invoice.amount,
             'status': invoice.status,
-            'issue_date': invoice.issue_date.strftime('%Y-%m-%d') if invoice.issue_date else ''
+            'issue_date': invoice.invoice_date.strftime('%Y-%m-%d') if invoice.invoice_date else ''
         } for invoice in invoices]
 
         # 计算统计数据
@@ -4773,8 +4780,8 @@ class QueryService:
             'customer': {
                 'id': customer.id,
                 'name': customer.name,
-                'phone': customer.phone,
-                'email': customer.email,
+                'phone': primary_contact.phone if primary_contact else '',
+                'email': primary_contact.email if primary_contact else '',
                 'address': customer.address,
                 'source': customer.customer_source.title if customer.customer_source else '',
                 'status': customer.intent_status,
@@ -4865,10 +4872,10 @@ class QueryService:
         # 已生效合同应该是指审核通过且未过期的合同
         import time
         current_time = int(time.time())
-        count = Contract.objects.filter(
+        queryset = self._filter_contract_queryset(Contract.objects.all(), user)
+        count = queryset.filter(
             check_status=2,  # 审核通过
             end_time__gt=current_time,  # 未过期
-            delete_time=0  # 未删除
         ).count()
         return {
             'type': 'count',
@@ -4883,10 +4890,8 @@ class QueryService:
         from apps.contract.models import Contract
         import time
         current_time = int(time.time())
-        count = Contract.objects.filter(
-            end_time__lt=current_time,  # 已过期
-            delete_time=0  # 未删除
-        ).count()
+        queryset = self._filter_contract_queryset(Contract.objects.all(), user)
+        count = queryset.filter(end_time__lt=current_time).count()
         return {
             'type': 'count',
             'value': count,
@@ -5134,31 +5139,9 @@ class QueryService:
         return finance_scope(user, queryset)
 
     def _scope_supply_chain_queryset(self, queryset, user):
-        if not getattr(user, 'is_authenticated', False):
-            return queryset.none()
-        if getattr(user, 'is_superuser', False):
-            return queryset
+        from apps.supply_chain.access import supply_chain_scope
 
-        from apps.customer.crm.permissions import authorized_department_ids
-        from apps.production.access import production_plan_scope
-
-        fields = {
-            value
-            for field in queryset.model._meta.concrete_fields
-            for value in (field.name, field.attname)
-        }
-        visibility = Q(pk__in=[])
-        for field_name in ('created_by_id', 'reviewer_id', 'engineer_id', 'requested_by_id'):
-            if field_name in fields:
-                visibility |= Q(**{field_name: user.pk})
-        if 'production_plan_id' in fields:
-            visibility |= Q(
-                production_plan_id__in=production_plan_scope(user).values('pk'))
-        if 'department_id' in fields:
-            department_ids = authorized_department_ids(user)
-            if department_ids:
-                visibility |= Q(department_id__in=department_ids)
-        return queryset.filter(visibility).distinct()
+        return supply_chain_scope(user, queryset)
 
     def _scope_office_queryset(self, queryset, user):
         if not getattr(user, 'is_authenticated', False):
@@ -5200,6 +5183,7 @@ class QueryService:
 
         from apps.customer.crm.permissions import customer_scope
         from apps.finance.access import finance_scope
+        from apps.inventory.access import warehouse_scope
         from apps.inventory.models import PurchaseOrder, SalesOrder, StockIn, StockOut
         from apps.production.access import production_plan_scope, production_task_scope
 
@@ -5209,6 +5193,8 @@ class QueryService:
             for value in (field.name, field.attname)
         }
         visibility = Q(pk__in=[])
+        if 'warehouse_id' in fields:
+            visibility |= Q(warehouse_id__in=warehouse_scope(user).values('pk'))
         for field_name in ('checker_id', 'stocker_id'):
             if field_name in fields:
                 visibility |= Q(**{field_name: user.pk})
@@ -5238,6 +5224,17 @@ class QueryService:
                     StockIn.objects.all(), user, include_return_links=False)
                 visibility |= Q(return_stock_in_id__in=source.values('pk'))
         return queryset.filter(visibility).distinct()
+
+    def _scope_employee_record_queryset(self, queryset, user):
+        if not getattr(user, 'is_authenticated', False):
+            return queryset.none()
+
+        from apps.user.department_scope import filter_employees_by_department
+        from apps.user.models import Admin
+
+        visible_employee_ids = filter_employees_by_department(
+            Admin.objects.all(), user).values('pk')
+        return queryset.filter(employee_id__in=visible_employee_ids)
 
     def handle_finance_expense_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
@@ -5790,7 +5787,8 @@ class QueryService:
         from apps.user.models.employee import RewardPunishment
 
         queryset = self._apply_reward_punishment_filters(
-            RewardPunishment.objects.select_related('employee', 'executor').all(),
+            self._scope_employee_record_queryset(
+                RewardPunishment.objects.select_related('employee', 'executor').all(), user),
             entities,
         )
         return {
@@ -5805,7 +5803,8 @@ class QueryService:
         from apps.user.models.employee import RewardPunishment
 
         queryset = self._apply_reward_punishment_filters(
-            RewardPunishment.objects.select_related('employee', 'executor').all(),
+            self._scope_employee_record_queryset(
+                RewardPunishment.objects.select_related('employee', 'executor').all(), user),
             entities,
         )
         items = [{
@@ -5830,7 +5829,8 @@ class QueryService:
         from apps.user.models.employee import EmployeeCare
 
         queryset = self._apply_employee_care_filters(
-            EmployeeCare.objects.select_related('employee', 'executor').all(),
+            self._scope_employee_record_queryset(
+                EmployeeCare.objects.select_related('employee', 'executor').all(), user),
             entities,
         )
         return {
@@ -5845,7 +5845,8 @@ class QueryService:
         from apps.user.models.employee import EmployeeCare
 
         queryset = self._apply_employee_care_filters(
-            EmployeeCare.objects.select_related('employee', 'executor').all(),
+            self._scope_employee_record_queryset(
+                EmployeeCare.objects.select_related('employee', 'executor').all(), user),
             entities,
         )
         items = [{
@@ -6119,8 +6120,10 @@ class QueryService:
 
     def handle_inventory_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.inventory.access import inventory_scope
         from apps.inventory.models import Inventory
-        count = self._apply_inventory_filters(Inventory.objects.all(), entities).count()
+        count = self._apply_inventory_filters(
+            inventory_scope(user, Inventory.objects.all()), entities).count()
         return {
             'type': 'count',
             'value': count,
@@ -6129,9 +6132,11 @@ class QueryService:
 
     def handle_inventory_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.inventory.access import inventory_scope
         from apps.inventory.models import Inventory
         queryset = self._apply_inventory_filters(
-            Inventory.objects.select_related('item', 'warehouse', 'location').all(),
+            inventory_scope(
+                user, Inventory.objects.select_related('item', 'warehouse', 'location').all()),
             entities,
         )
         inventories = queryset[self._page_slice(entities)]
@@ -6152,8 +6157,9 @@ class QueryService:
 
     def handle_warehouse_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.inventory.access import warehouse_scope
         from apps.inventory.models import Warehouse
-        queryset = self._apply_warehouse_filters(Warehouse.objects.all(), entities)
+        queryset = self._apply_warehouse_filters(warehouse_scope(user), entities)
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6162,8 +6168,10 @@ class QueryService:
 
     def handle_warehouse_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.inventory.access import warehouse_scope
         from apps.inventory.models import Warehouse
-        queryset = self._apply_warehouse_filters(Warehouse.objects.all(), entities).order_by('code')
+        queryset = self._apply_warehouse_filters(
+            warehouse_scope(user), entities).order_by('code')
         items = [{
             'id': warehouse.id,
             'name': warehouse.name,
@@ -6252,18 +6260,25 @@ class QueryService:
 
     def handle_alert_count(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.inventory.access import inventory_alert_scope
         from apps.inventory.models import InventoryAlert
         return {
             'type': 'count',
-            'value': self._filter_alert_queryset(InventoryAlert.objects.all(), entities).count(),
+            'value': self._filter_alert_queryset(
+                inventory_alert_scope(user, InventoryAlert.objects.all()), entities).count(),
             'data_type': 'alert'
         }
 
     def handle_alert_list(
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
+        from apps.inventory.access import inventory_alert_scope
         from apps.inventory.models import InventoryAlert
         queryset = self._filter_alert_queryset(
-            InventoryAlert.objects.select_related('item', 'warehouse', 'handler').order_by('-create_time'),
+            inventory_alert_scope(
+                user,
+                InventoryAlert.objects.select_related(
+                    'item', 'warehouse', 'handler').order_by('-create_time'),
+            ),
             entities,
         )
         items = [{
@@ -6922,7 +6937,11 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import Payment
 
-        queryset = self._apply_datetime_range_filter(Payment.objects.all(), entities, 'payment_date')
+        queryset = self._apply_datetime_range_filter(
+            self._scope_finance_queryset(Payment.objects.all(), user),
+            entities,
+            'payment_date',
+        )
         return {
             'type': 'count',
             'value': queryset.count(),
@@ -6933,12 +6952,17 @@ class QueryService:
             self, entities: Dict[str, Any], user: User) -> Dict[str, Any]:
         from apps.finance.models import Expense, Payment
 
-        queryset = self._apply_datetime_range_filter(Payment.objects.all(), entities, 'payment_date').order_by('-payment_date')
+        queryset = self._apply_datetime_range_filter(
+            self._scope_finance_queryset(Payment.objects.all(), user),
+            entities,
+            'payment_date',
+        ).order_by('-payment_date')
         payments = list(queryset[self._page_slice(entities)])
         expense_ids = {payment.expense_id for payment in payments if payment.expense_id}
         expense_map = {
             expense.id: expense
-            for expense in Expense.objects.filter(id__in=expense_ids)
+            for expense in self._scope_finance_queryset(
+                Expense.objects.filter(id__in=expense_ids), user)
         } if expense_ids else {}
         items = []
         for payment in payments:

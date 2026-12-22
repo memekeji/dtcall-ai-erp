@@ -132,18 +132,21 @@ def build_price_review_conclusion(
     }
 
 
-def build_price_review_report():
+def build_price_review_report(user):
     """Build aggregated price review report data."""
+    from apps.supply_chain.access import supply_chain_scope
     from apps.supply_chain.models import PriceReviewOrder, PriceReviewConclusion, PriceReviewComponent
-    from django.db.models import Count, Sum, Avg, Q
     from decimal import Decimal
 
-    total_orders = PriceReviewOrder.objects.count()
-    exception_orders = PriceReviewOrder.objects.filter(status=PriceReviewOrder.STATUS_EXCEPTION).count()
-    approved_orders = PriceReviewOrder.objects.filter(status=PriceReviewOrder.STATUS_APPROVED).count()
+    orders = supply_chain_scope(user, PriceReviewOrder.objects.all())
+    order_ids = orders.values('pk')
+    total_orders = orders.count()
+    exception_orders = orders.filter(status=PriceReviewOrder.STATUS_EXCEPTION).count()
+    approved_orders = orders.filter(status=PriceReviewOrder.STATUS_APPROVED).count()
     exception_rate = round(exception_orders / total_orders * 100, 1) if total_orders else 0
 
-    components = PriceReviewComponent.objects.select_related("review_order__inventory_item")
+    components = PriceReviewComponent.objects.filter(
+        review_order_id__in=order_ids).select_related("review_order__inventory_item")
     cost_summary = {}
     abnormal_count = 0
     total_abnormal_amount = Decimal("0")
@@ -169,7 +172,7 @@ def build_price_review_report():
             "item_count": data["count"],
         })
 
-    conclusions = PriceReviewConclusion.objects.all()
+    conclusions = PriceReviewConclusion.objects.filter(review_order_id__in=order_ids)
     high_risk = conclusions.filter(risk_level="high").count()
     medium_risk = conclusions.filter(risk_level="medium").count()
 

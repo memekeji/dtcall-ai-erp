@@ -33,8 +33,11 @@ def source_sync_types(user):
     ])}
 
 
-def eligible_production_plans():
-    return ProductionPlan.objects.filter(status__in=[1, 2, 3], product__isnull=False, quantity__gt=0)
+def eligible_production_plans(user):
+    plans = ProductionPlan.objects.filter(status__in=[1, 2, 3], product__isnull=False, quantity__gt=0)
+    from apps.production.access import production_plan_scope
+
+    return production_plan_scope(user, queryset=plans)
 
 
 def plan_snapshot(plan):
@@ -110,7 +113,7 @@ def sync_supply_chain_sources(*, user, kinds):
     if 'pr' in kinds:
         ensure_default_pr_rules()
 
-    plans = eligible_production_plans().select_for_update().order_by('pk') if kinds & {'forecast', 'outsource'} else ()
+    plans = eligible_production_plans(user).select_for_update().order_by('pk') if kinds & {'forecast', 'outsource'} else ()
     for plan in plans:
         if 'forecast' in kinds:
             _, created = _get_or_create_source(
@@ -127,7 +130,14 @@ def sync_supply_chain_sources(*, user, kinds):
                 _, created = create_outsource_from_plan(plan, user)
                 result['outsource_created'] += int(created)
 
-    requests = MaterialRequest.objects.filter(status=1).select_for_update().prefetch_related('items').order_by('pk') if 'pr' in kinds else ()
+    if 'pr' in kinds:
+        from apps.production.access import production_record_scope
+
+        requests = production_record_scope(
+            user, MaterialRequest, MaterialRequest.objects.filter(status=1),
+        ).select_for_update().prefetch_related('items').order_by('pk')
+    else:
+        requests = ()
     for material_request in requests:
         evidence = {
             'request_date': str(material_request.request_date),

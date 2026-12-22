@@ -5,6 +5,7 @@ from django.shortcuts import get_object_or_404, redirect
 from django.utils import timezone
 
 from .models import DemandForecastPlan, DemandForecastResult, PRReviewTask, PriceReviewOrder
+from .access import supply_chain_scope
 from .services.ai_services import supply_chain_ai
 from .services.ai_insight_service import refresh_ai_insight
 from .services.inventory_analysis_service import build_inventory_analysis_summary, build_inventory_deep_analysis
@@ -13,7 +14,8 @@ from .services.sample_service import get_sample_statistics, is_pickup_overdue
 
 @login_required
 def forecast_ai_summary(request, pk):
-    plan = get_object_or_404(DemandForecastPlan.objects.prefetch_related('results'), pk=pk)
+    plan = get_object_or_404(supply_chain_scope(
+        request.user, DemandForecastPlan.objects.prefetch_related('results')), pk=pk)
     result = plan.results.order_by('-create_time').first()
     if result is None:
         return JsonResponse({'status': 'error', 'message': '暂无预测结果'}, status=404)
@@ -21,9 +23,9 @@ def forecast_ai_summary(request, pk):
     history_results = []
     if plan.product_id:
         history_results = list(
-            DemandForecastResult.objects.filter(
+            supply_chain_scope(request.user, DemandForecastResult.objects.filter(
                 forecast_plan__product_id=plan.product_id,
-            ).exclude(
+            )).exclude(
                 forecast_plan_id=plan.id,
             ).order_by('-create_time')[:5]
         )
@@ -62,7 +64,10 @@ def forecast_ai_summary(request, pk):
 
 @login_required
 def price_review_ai_summary(request, pk):
-    order = get_object_or_404(PriceReviewOrder.objects.select_related('conclusion', 'inventory_item', 'supplier'), pk=pk)
+    order = get_object_or_404(supply_chain_scope(
+        request.user,
+        PriceReviewOrder.objects.select_related('conclusion', 'inventory_item', 'supplier'),
+    ), pk=pk)
     conclusion = getattr(order, 'conclusion', None)
     if conclusion is None:
         return JsonResponse({'status': 'error', 'message': '暂无复核结论'}, status=404)
@@ -96,7 +101,8 @@ def price_review_ai_summary(request, pk):
 
 @login_required
 def pr_review_ai_summary(request, pk):
-    task = get_object_or_404(PRReviewTask.objects.prefetch_related('matched_rules'), pk=pk)
+    task = get_object_or_404(supply_chain_scope(
+        request.user, PRReviewTask.objects.prefetch_related('matched_rules')), pk=pk)
     matched_rules = list(task.matched_rules.all())
     matched_codes = [rule.code for rule in matched_rules]
     payload = (task.evidence or {}).get('payload') or {}
@@ -155,7 +161,7 @@ def _finish_refresh(request, insight, route):
 def dashboard_ai_refresh(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': '仅支持POST刷新'}, status=405)
-    summary = build_inventory_analysis_summary()
+    summary = build_inventory_analysis_summary(request.user)
     insight = refresh_ai_insight(
         scope='dashboard', object_type='inventory_overview', object_id=0, user=request.user,
         generator=lambda: supply_chain_ai.analyze_inventory_risk(
@@ -178,8 +184,8 @@ def dashboard_ai_refresh(request):
 def inventory_ai_refresh(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': '仅支持POST刷新'}, status=405)
-    summary = build_inventory_analysis_summary()
-    deep_analysis = build_inventory_deep_analysis()
+    summary = build_inventory_analysis_summary(request.user)
+    deep_analysis = build_inventory_deep_analysis(request.user)
     insight = refresh_ai_insight(
         scope='inventory', object_type='inventory_overview', object_id=0, user=request.user,
         generator=lambda: supply_chain_ai.analyze_inventory_risk(
@@ -204,10 +210,12 @@ def sample_ai_refresh(request):
         return JsonResponse({'status': 'error', 'message': '仅支持POST刷新'}, status=405)
     from .models import SampleReceipt, SampleRequest
 
-    stats = get_sample_statistics()
+    scoped_requests = supply_chain_scope(request.user, SampleRequest.objects.all())
     pending_receipts = SampleReceipt.objects.filter(
+        sample_request__in=scoped_requests,
         sample_request__status=SampleRequest.STATUS_PICKUP_PENDING,
     ).select_related('sample_request')[:5]
+    stats = get_sample_statistics(request.user)
     overdue_details = [
         receipt.sample_request.material_name
         for receipt in pending_receipts
@@ -216,7 +224,7 @@ def sample_ai_refresh(request):
     insight = refresh_ai_insight(
         scope='sample', object_type='sample_priority', object_id=0, user=request.user,
         generator=lambda: supply_chain_ai.suggest_sample_priority(
-            pending_count=SampleRequest.objects.filter(status=SampleRequest.STATUS_PICKUP_PENDING).count(),
+            pending_count=scoped_requests.filter(status=SampleRequest.STATUS_PICKUP_PENDING).count(),
             overdue_count=stats['overdue_count'],
             overdue_details=overdue_details,
         ),

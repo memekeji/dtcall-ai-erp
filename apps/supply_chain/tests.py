@@ -1459,3 +1459,43 @@ class SupplyChainWorkflowReliabilityTests(TestCase):
 
         self.assertFalse(form.is_valid())
         self.assertIn('5MB', str(form.errors))
+
+
+class SupplyChainDataScopeTests(TestCase):
+    def test_forecast_results_and_reviews_inherit_plan_visibility(self):
+        from apps.supply_chain.access import supply_chain_scope
+        from apps.supply_chain.models import (
+            DemandForecastPlan, DemandForecastResult, MaterialPreparationReview,
+        )
+
+        user = get_user_model().objects.create_user(username='forecast-scope-user')
+        outsider = get_user_model().objects.create_user(username='forecast-scope-outsider')
+        visible_plan = DemandForecastPlan.objects.create(
+            name='本人计划', code='DFP-SCOPE-OWN',
+            period_start=date(2026, 7, 1), period_end=date(2026, 7, 31),
+            created_by=user,
+        )
+        hidden_plan = DemandForecastPlan.objects.create(
+            name='其他人计划', code='DFP-SCOPE-OTHER',
+            period_start=date(2026, 7, 1), period_end=date(2026, 7, 31),
+            created_by=outsider,
+        )
+        visible_result = DemandForecastResult.objects.create(forecast_plan=visible_plan)
+        hidden_result = DemandForecastResult.objects.create(forecast_plan=hidden_plan)
+        visible_review = MaterialPreparationReview.objects.create(
+            forecast_result=visible_result, code='MPR-SCOPE-OWN')
+        hidden_review = MaterialPreparationReview.objects.create(
+            forecast_result=hidden_result, code='MPR-SCOPE-OTHER')
+
+        visible_plan_ids = set(supply_chain_scope(
+            user, DemandForecastPlan.objects.all()).values_list('pk', flat=True))
+        visible_result_ids = set(supply_chain_scope(
+            user, DemandForecastResult.objects.all()).values_list('pk', flat=True))
+        visible_review_ids = set(supply_chain_scope(
+            user, MaterialPreparationReview.objects.all()).values_list('pk', flat=True))
+
+        self.assertEqual(visible_plan_ids, {visible_plan.pk})
+        self.assertEqual(visible_result_ids, {visible_result.pk})
+        self.assertEqual(visible_review_ids, {visible_review.pk})
+        self.assertNotIn(hidden_result.pk, visible_result_ids)
+        self.assertNotIn(hidden_review.pk, visible_review_ids)

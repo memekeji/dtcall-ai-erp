@@ -2,6 +2,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.db.models import Sum
 
+from apps.inventory.access import inventory_scope, warehouse_scope
 from apps.inventory.models import Inventory, InventoryItem, StockTransaction
 
 
@@ -9,16 +10,19 @@ def _to_decimal(value):
     return Decimal(str(value or 0)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
-def _inventory_totals():
-    return {row['item_id']: row for row in Inventory.objects.values('item_id').annotate(
+def _inventory_totals(user):
+    return {row['item_id']: row for row in inventory_scope(
+        user, Inventory.objects.all()).values('item_id').annotate(
         total_quantity=Sum('quantity'), total_available=Sum('available_quantity'),
     )}
 
 
-def build_inventory_analysis_rows():
+def build_inventory_analysis_rows(user):
     rows = []
-    totals = _inventory_totals()
-    for item in InventoryItem.objects.all().order_by('code'):
+    visible_inventory = inventory_scope(user, Inventory.objects.all())
+    totals = _inventory_totals(user)
+    for item in InventoryItem.objects.filter(
+            pk__in=visible_inventory.values('item_id')).order_by('code'):
         inventory_total = totals.get(item.pk, {})
         available_quantity = _to_decimal(inventory_total.get('total_available'))
         total_quantity = _to_decimal(inventory_total.get('total_quantity'))
@@ -48,8 +52,8 @@ def build_inventory_analysis_rows():
     return rows
 
 
-def build_inventory_analysis_summary():
-    rows = build_inventory_analysis_rows()
+def build_inventory_analysis_summary(user):
+    rows = build_inventory_analysis_rows(user)
     return {
         'risk_rows': rows,
         'high_risk_count': sum(1 for row in rows if row['risk_level'] == 'high'),
@@ -58,15 +62,17 @@ def build_inventory_analysis_summary():
     }
 
 
-def build_inventory_deep_analysis():
+def build_inventory_deep_analysis(user):
     """Deep inventory analysis: turnover rate, dead stock, ABC classification."""
     from django.utils import timezone
     import datetime
 
     rows = []
-    items = InventoryItem.objects.all().order_by("-standard_cost")
+    visible_inventory = inventory_scope(user, Inventory.objects.all())
+    items = InventoryItem.objects.filter(
+        pk__in=visible_inventory.values('item_id')).order_by("-standard_cost")
     total_value = Decimal("0")
-    totals = _inventory_totals()
+    totals = _inventory_totals(user)
 
     for item in items:
         inv = totals.get(item.pk, {})
@@ -105,6 +111,7 @@ def build_inventory_deep_analysis():
     moved_items = set(
         StockTransaction.objects.filter(
             create_time__gte=ninety_days_ago,
+            warehouse_id__in=warehouse_scope(user).values('pk'),
         ).values_list("item__code", flat=True)
     )
     for r in abc_rows:

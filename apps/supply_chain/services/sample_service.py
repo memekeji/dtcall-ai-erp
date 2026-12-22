@@ -44,24 +44,29 @@ def is_pickup_overdue(received_at, pickup_deadline_hours=24, current_time=None):
     return elapsed_seconds > int(pickup_deadline_hours or 0) * 3600
 
 
-def get_sample_statistics():
+def get_sample_statistics(user):
     """Return monthly/quarterly sample statistics."""
     from apps.supply_chain.models import SampleRequest, SampleReceipt, SamplePickupRecord
+    from apps.supply_chain.access import supply_chain_scope
     from django.utils import timezone
     import datetime
 
     now = timezone.now()
-    this_month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    local_now = timezone.localtime(now) if timezone.is_aware(now) else now
+    this_month_start = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     three_months_ago = now - datetime.timedelta(days=90)
 
-    total_all = SampleRequest.objects.count()
-    this_month_total = SampleRequest.objects.filter(create_time__gte=this_month_start).count()
-    picked_up = SampleRequest.objects.filter(status=SampleRequest.STATUS_PICKED_UP).count()
-    closed = SampleRequest.objects.filter(status=SampleRequest.STATUS_CLOSED).count()
+    requests = supply_chain_scope(user, SampleRequest.objects.all())
+    request_ids = requests.values('pk')
+    total_all = requests.count()
+    this_month_total = requests.filter(create_time__gte=this_month_start).count()
+    picked_up = requests.filter(status=SampleRequest.STATUS_PICKED_UP).count()
+    closed = requests.filter(status=SampleRequest.STATUS_CLOSED).count()
     success_count = picked_up + closed
     success_rate = round(success_count / total_all * 100, 1) if total_all else 0
 
-    receipts = SampleReceipt.objects.filter(received_at__gte=three_months_ago)
+    receipts = SampleReceipt.objects.filter(
+        sample_request_id__in=request_ids, received_at__gte=three_months_ago)
     total_receipts = receipts.count()
     if total_receipts:
         from django.db.models import F
@@ -73,7 +78,11 @@ def get_sample_statistics():
     else:
         avg_delivery_hours = 0
 
-    pickups = SamplePickupRecord.objects.filter(picked_at__isnull=False, picked_at__gte=three_months_ago)
+    pickups = SamplePickupRecord.objects.filter(
+        sample_request_id__in=request_ids,
+        picked_at__isnull=False,
+        picked_at__gte=three_months_ago,
+    )
     total_pickups = pickups.count()
     if total_pickups:
         pickup_hour_values = []
@@ -94,6 +103,7 @@ def get_sample_statistics():
 
     overdue = 0
     pending_receipts = SampleReceipt.objects.filter(
+        sample_request_id__in=request_ids,
         sample_request__status=SampleRequest.STATUS_PICKUP_PENDING,
         received_at__gte=three_months_ago,
     ).select_related("sample_request")
@@ -102,12 +112,12 @@ def get_sample_statistics():
             overdue += 1
 
     monthly_data = []
-    for offset in range(5, -1, -1):
-        m_start = (this_month_start.replace(day=1) - datetime.timedelta(days=offset * 31)).replace(day=1)
-        m_end = (m_start + datetime.timedelta(days=32)).replace(day=1) - datetime.timedelta(days=1)
-        m_total = SampleRequest.objects.filter(create_time__gte=m_start, create_time__lte=m_end).count()
-        m_done = SampleRequest.objects.filter(
-            create_time__gte=m_start, create_time__lte=m_end,
+    m_end = (this_month_start + datetime.timedelta(days=32)).replace(day=1)
+    for _ in range(6):
+        m_start = (m_end - datetime.timedelta(days=1)).replace(day=1)
+        month_requests = requests.filter(create_time__gte=m_start, create_time__lt=m_end)
+        m_total = month_requests.count()
+        m_done = month_requests.filter(
             status__in=[SampleRequest.STATUS_PICKED_UP, SampleRequest.STATUS_CLOSED],
         ).count()
         monthly_data.append({
@@ -117,6 +127,8 @@ def get_sample_statistics():
             "done": m_done,
             "rate": round(m_done / m_total * 100, 1) if m_total else 0,
         })
+        m_end = m_start
+    monthly_data.reverse()
 
     return {
         "total_all": total_all,

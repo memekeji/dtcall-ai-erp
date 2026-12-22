@@ -78,9 +78,10 @@ class OutsourceIssueOrderForm(_BaseStyledModelForm):
     quantity = forms.DecimalField(max_digits=14, decimal_places=2, min_value=Decimal('0.01'))
 
     def __init__(self, *args, **kwargs):
+        user = kwargs.pop('user', None)
         super().__init__(*args, **kwargs)
         from .services.source_service import eligible_production_plans
-        self.fields['production_plan'].queryset = eligible_production_plans().order_by('-create_time', '-pk')
+        self.fields['production_plan'].queryset = eligible_production_plans(user).order_by('-create_time', '-pk')
         self.fields['product'].required = True
 
     class Meta:

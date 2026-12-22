@@ -7871,6 +7871,35 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
 
         self.assertEqual(result['value'], 1)
 
+    def test_supply_chain_price_review_inherits_purchase_order_scope(self):
+        from django.contrib.auth import get_user_model
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Supplier
+        from apps.inventory.models import PurchaseOrder
+        from apps.supply_chain.models import PriceReviewOrder
+
+        User = get_user_model()
+        user = User.objects.create_user(username='supply-po-owner')
+        outsider = User.objects.create_user(username='supply-po-outsider')
+        supplier = Supplier.objects.create(
+            name='审价测试供应商', code='SCPR-SUP-001',
+            contact_person='联系人', contact_phone='13800138000')
+        visible_order = PurchaseOrder.objects.create(
+            code='SCPR-PO-001', supplier=supplier, order_date=date.today(), creator=user)
+        hidden_order = PurchaseOrder.objects.create(
+            code='SCPR-PO-002', supplier=supplier, order_date=date.today(), creator=outsider)
+        PriceReviewOrder.objects.create(
+            code='SCPR-OWNED-PO', purchase_order=visible_order,
+            quoted_price=Decimal('10'), status='exception', created_by=outsider)
+        PriceReviewOrder.objects.create(
+            code='SCPR-HIDDEN-PO', purchase_order=hidden_order,
+            quoted_price=Decimal('20'), status='exception', created_by=outsider)
+
+        result = QueryService().handle_supply_chain_price_review_list(
+            {'status': 'exception'}, user)
+
+        self.assertEqual({item['code'] for item in result['items']}, {'SCPR-OWNED-PO'})
+
     def test_supply_chain_sample_result_format_includes_material_and_quantity(self):
         from apps.ai.services.query_service import QueryService
 
@@ -7923,7 +7952,8 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         from apps.user.models.employee import RewardPunishment
 
         User = get_user_model()
-        employee = User.objects.create_user(username='reward-employee')
+        employee = User.objects.create_user(username='reward-employee', did=10)
+        outsider = User.objects.create_user(username='reward-outsider', did=20)
         executor = User.objects.create_user(username='reward-executor')
 
         RewardPunishment.objects.create(
@@ -7933,6 +7963,15 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
             level='company',
             title='季度奖励',
             reason='业绩突出',
+            effective_date=date.today(),
+        )
+        RewardPunishment.objects.create(
+            employee=outsider,
+            executor=executor,
+            type='reward',
+            level='company',
+            title='其他部门奖励',
+            reason='不应对当前员工可见',
             effective_date=date.today(),
         )
         RewardPunishment.objects.create(
@@ -7957,7 +7996,8 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         from apps.user.models.employee import EmployeeCare
 
         User = get_user_model()
-        employee = User.objects.create_user(username='care-employee')
+        employee = User.objects.create_user(username='care-employee', did=10)
+        outsider = User.objects.create_user(username='care-outsider', did=20)
         executor = User.objects.create_user(username='care-executor')
 
         EmployeeCare.objects.create(
@@ -7966,6 +8006,14 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
             care_type='birthday',
             title='生日礼券',
             content='生日快乐',
+            care_date=date.today(),
+        )
+        EmployeeCare.objects.create(
+            employee=outsider,
+            executor=executor,
+            care_type='birthday',
+            title='其他部门关怀',
+            content='不应计入当前部门',
             care_date=date.today(),
         )
         EmployeeCare.objects.create(
@@ -7980,6 +8028,33 @@ class AIQueryServiceApprovalAndFinanceScopeTests(TestCase):
         result = QueryService().handle_employee_care_count({'care_type': 'birthday'}, employee)
 
         self.assertEqual(result['value'], 1)
+
+    def test_effective_and_expired_contract_counts_use_contract_visibility_scope(self):
+        import time
+        from django.contrib.auth import get_user_model
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Contract
+
+        User = get_user_model()
+        user = User.objects.create_user(username='contract-scope-owner')
+        outsider = User.objects.create_user(username='contract-scope-outsider')
+        now = int(time.time())
+        Contract.objects.create(
+            code='AI-CURRENT-OWN', admin_id=user.pk, check_status=2,
+            end_time=now + 86400)
+        Contract.objects.create(
+            code='AI-CURRENT-OTHER', admin_id=outsider.pk, check_status=2,
+            end_time=now + 86400)
+        Contract.objects.create(
+            code='AI-EXPIRED-OWN', admin_id=user.pk, check_status=2,
+            end_time=now - 86400)
+        Contract.objects.create(
+            code='AI-EXPIRED-OTHER', admin_id=outsider.pk, check_status=2,
+            end_time=now - 86400)
+
+        service = QueryService()
+        self.assertEqual(service.handle_contract_count_effective({}, user)['value'], 1)
+        self.assertEqual(service.handle_contract_count_expired({}, user)['value'], 1)
 
     def test_bom_list_status_scope_only_returns_active(self):
         from django.contrib.auth import get_user_model
@@ -8800,51 +8875,62 @@ class AIQueryServiceNoticeAndMeetingScopeTests(TestCase):
 
 class AIQueryServiceInventoryIntentBridgeTests(TestCase):
     def test_warehouse_list_returns_warehouses(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse
 
-        Warehouse.objects.create(name='华东仓', code='WH-001')
-        Warehouse.objects.create(name='华南仓', code='WH-002')
+        user = get_user_model().objects.create_user(username='warehouse-list-owner')
+        outsider = get_user_model().objects.create_user(username='warehouse-list-outsider')
+        Warehouse.objects.create(name='华东仓', code='WH-001', manager=user)
+        Warehouse.objects.create(name='华南仓', code='WH-002', manager=outsider)
 
-        result = QueryService().handle_warehouse_list({}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_warehouse_list({}, user)
         names = {item['name'] for item in result['items']}
 
-        self.assertEqual(names, {'华东仓', '华南仓'})
+        self.assertEqual(names, {'华东仓'})
 
     def test_warehouse_list_inactive_scope_only_returns_disabled(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse
 
-        Warehouse.objects.create(name='启用仓', code='WH-ACTIVE', status=1)
-        Warehouse.objects.create(name='禁用仓', code='WH-INACTIVE', status=0)
+        user = get_user_model().objects.create_user(username='warehouse-status-owner')
+        Warehouse.objects.create(name='启用仓', code='WH-ACTIVE', status=1, manager=user)
+        Warehouse.objects.create(name='禁用仓', code='WH-INACTIVE', status=0, manager=user)
 
-        result = QueryService().handle_warehouse_list({'status': 'inactive'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_warehouse_list({'status': 'inactive'}, user)
         names = {item['name'] for item in result['items']}
 
         self.assertEqual(names, {'禁用仓'})
 
     def test_warehouse_count_type_scope_only_counts_matching_type(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse
 
-        Warehouse.objects.create(name='生产仓', code='WH-PROD', warehouse_type='production')
-        Warehouse.objects.create(name='质检仓', code='WH-QA', warehouse_type='quality')
+        user = get_user_model().objects.create_user(username='warehouse-type-owner')
+        Warehouse.objects.create(name='生产仓', code='WH-PROD', warehouse_type='production', manager=user)
+        Warehouse.objects.create(name='质检仓', code='WH-QA', warehouse_type='quality', manager=user)
 
-        result = QueryService().handle_warehouse_count({'warehouse_type': 'production'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_warehouse_count({'warehouse_type': 'production'}, user)
 
         self.assertEqual(result['value'], 1)
 
     def test_inventory_list_locked_scope_only_returns_locked(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Inventory, InventoryCategory, InventoryItem, Warehouse
 
-        warehouse = Warehouse.objects.create(name='库存仓', code='WH-INV')
+        user = get_user_model().objects.create_user(username='inventory-list-owner')
+        warehouse = Warehouse.objects.create(name='库存仓', code='WH-INV', manager=user)
+        hidden_warehouse = Warehouse.objects.create(name='不可见仓', code='WH-INV-OTHER')
         category = InventoryCategory.objects.create(name='原料', code='CAT-INV')
         item = InventoryItem.objects.create(name='铜线', code='ITEM-LOCK', category=category, unit='卷')
         Inventory.objects.create(item=item, warehouse=warehouse, quantity=10, available_quantity=2, status='locked')
         Inventory.objects.create(item=item, warehouse=warehouse, batch_number='B2', quantity=10, available_quantity=10, status='normal')
+        Inventory.objects.create(item=item, warehouse=hidden_warehouse, batch_number='B3', quantity=10, available_quantity=2, status='locked')
 
-        result = QueryService().handle_inventory_list({'status': 'locked'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_inventory_list({'status': 'locked'}, user)
         names = {item['item_name'] for item in result['items']}
 
         self.assertEqual(result['total'], 1)
@@ -8858,10 +8944,11 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
         user = get_user_model().objects.create_user(username='stockin-list-user')
         outsider = get_user_model().objects.create_user(username='stockin-list-outsider')
         warehouse = Warehouse.objects.create(name='主仓', code='WH-IN-001')
+        hidden_warehouse = Warehouse.objects.create(name='其他仓', code='WH-IN-002')
         StockIn.objects.create(
             code='IN-001', stock_in_type='purchase', warehouse=warehouse, checker=user)
         StockIn.objects.create(
-            code='IN-OTHER', stock_in_type='purchase', warehouse=warehouse, checker=outsider)
+            code='IN-OTHER', stock_in_type='purchase', warehouse=hidden_warehouse, checker=outsider)
 
         result = QueryService().handle_stockin_list({}, user)
         codes = {item['stock_in_no'] for item in result['items']}
@@ -8874,7 +8961,7 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
         from apps.inventory.models import Warehouse, StockOut
 
         user = get_user_model().objects.create_user(username='stockout-list-user')
-        warehouse = Warehouse.objects.create(name='成品仓', code='WH-OUT-001')
+        warehouse = Warehouse.objects.create(name='成品仓', code='WH-OUT-001', manager=user)
         StockOut.objects.create(
             code='OUT-001', stock_out_type='sale', warehouse=warehouse, checker=user)
 
@@ -8884,10 +8971,12 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
         self.assertEqual(codes, {'OUT-001'})
 
     def test_alert_list_returns_inventory_alerts(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, InventoryCategory, InventoryItem, InventoryAlert
 
-        warehouse = Warehouse.objects.create(name='预警仓', code='WH-AL-001')
+        user = get_user_model().objects.create_user(username='alert-list-owner')
+        warehouse = Warehouse.objects.create(name='预警仓', code='WH-AL-001', manager=user)
         category = InventoryCategory.objects.create(name='原料', code='CAT-001')
         item = InventoryItem.objects.create(name='钢材', code='IT-001', category=category, unit='吨')
         InventoryAlert.objects.create(
@@ -8899,16 +8988,17 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
             message='库存过低'
         )
 
-        result = QueryService().handle_alert_list({}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_alert_list({}, user)
         names = {item['product_name'] for item in result['items']}
 
         self.assertEqual(names, {'钢材'})
 
     def test_alert_list_pending_scope_only_returns_unprocessed(self):
+        from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
         from apps.inventory.models import Warehouse, InventoryCategory, InventoryItem, InventoryAlert
 
-        warehouse = Warehouse.objects.create(name='预警仓2', code='WH-AL-002')
+        warehouse = Warehouse.objects.create(name='预警仓2', code='WH-AL-002', manager=get_user_model().objects.create_user(username='alert-pending-owner'))
         category = InventoryCategory.objects.create(name='辅料', code='CAT-002')
         item = InventoryItem.objects.create(name='锡膏', code='IT-002', category=category, unit='瓶')
         InventoryAlert.objects.create(
@@ -8930,7 +9020,7 @@ class AIQueryServiceInventoryIntentBridgeTests(TestCase):
             status=2,
         )
 
-        result = QueryService().handle_alert_list({'status': 'pending'}, SimpleNamespace(is_superuser=False, id=1))
+        result = QueryService().handle_alert_list({'status': 'pending'}, warehouse.manager)
 
         self.assertEqual(result['total'], 1)
         self.assertEqual(result['items'][0]['status'], '未处理')
@@ -9020,6 +9110,60 @@ class AIQueryServiceContactDocumentPaymentBridgeTests(TestCase):
 
         self.assertEqual(names, {'张三'})
 
+    def test_customer_detail_uses_shared_customer_scope(self):
+        from django.contrib.auth import get_user_model
+        from apps.ai.services.query_service import QueryService
+        from apps.contract.models import Contract
+        from apps.crm.models import CustomerTeamMember
+        from apps.customer.models import Contact, Customer, CustomerInvoice
+
+        User = get_user_model()
+        owner = User.objects.create_user(username='customer-detail-owner')
+        shared = User.objects.create_user(username='customer-detail-shared')
+        customer = Customer.objects.create(
+            name='团队共享客户', belong_uid=owner.pk, delete_time=0)
+        CustomerTeamMember.objects.create(customer=customer, user=shared)
+        Contact.objects.create(
+            customer=customer,
+            contact_person='共享客户联系人',
+            phone='13800138000',
+            email='shared@example.com',
+            is_primary=True,
+        )
+
+        CustomerInvoice.objects.create(
+            customer=customer, invoice_number='AI-DETAIL-INVOICE',
+            amount=Decimal('42'), tax_amount=Decimal('0'), invoice_date=date.today(),
+            create_user=owner)
+        CustomerInvoice.objects.create(
+            customer=customer, invoice_number='AI-DETAIL-DELETED',
+            amount=Decimal('42'), tax_amount=Decimal('0'), invoice_date=date.today(),
+            create_user=owner, delete_time=1)
+        Contract.objects.create(
+            customer_id=customer.pk, customer='Former name',
+            code='AI-DETAIL-LINKED', admin_id=shared.pk)
+        Contract.objects.create(
+            customer_id=customer.pk, customer=customer.name,
+            code='AI-DETAIL-PRIVATE', admin_id=owner.pk)
+        Contract.objects.create(
+            customer=customer.name, code='AI-DETAIL-LEGACY', admin_id=shared.pk)
+        other_customer = Customer.objects.create(name='Other customer', belong_uid=owner.pk)
+        Contract.objects.create(
+            customer_id=other_customer.pk, customer=customer.name,
+            code='AI-DETAIL-STALE-NAME', admin_id=shared.pk)
+
+        query = {'customer_name': customer.name}
+        service = QueryService()
+        result = service.handle_customer_detail(query, shared)
+
+        self.assertEqual(result['type'], 'detail')
+        self.assertEqual(result['customer']['name'], '团队共享客户')
+        self.assertEqual(result['customer']['phone'], '13800138000')
+        self.assertEqual([row['invoice_no'] for row in result['invoices']],
+                         ['AI-DETAIL-INVOICE'])
+        self.assertEqual({row['contract_no'] for row in result['contracts']},
+                         {'AI-DETAIL-LINKED', 'AI-DETAIL-LEGACY'})
+
     def test_project_document_list_only_returns_visible_project_documents(self):
         from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
@@ -9050,24 +9194,42 @@ class AIQueryServiceContactDocumentPaymentBridgeTests(TestCase):
         User = get_user_model()
         user = User.objects.create_user(username='payment-user')
 
-        expense = Expense.objects.create(code='BX-PAY-001', cost=300, pay_status=1, check_status=2)
+        expense = Expense.objects.create(
+            code='BX-PAY-001', cost=300, pay_status=1, check_status=2, admin_id=user.pk)
         Payment.objects.create(expense_id=expense.id, amount=300, payment_date=timezone.now(), remark='测试付款')
+        outsider = User.objects.create_user(username='payment-outsider')
+        outsider_expense = Expense.objects.create(
+            code='BX-PAY-OTHER', cost=200, pay_status=1, check_status=2, admin_id=outsider.pk)
+        from apps.customer.models import Customer
+        visible_customer = Customer.objects.create(
+            name='付款范围客户', belong_uid=user.pk, delete_time=0)
+        linked_payment = Payment.objects.create(
+            customer_id=visible_customer.pk,
+            expense_id=outsider_expense.id, amount=200, payment_date=timezone.now(), remark='他人付款')
 
         result = QueryService().handle_payment_list({}, user)
         expense_codes = {item['expense_code'] for item in result['items']}
 
-        self.assertEqual(expense_codes, {'BX-PAY-001'})
+        self.assertEqual(expense_codes, {'BX-PAY-001', ''})
+        self.assertEqual(result['total'], 2)
+        linked_item = next(item for item in result['items'] if item['id'] == linked_payment.pk)
+        self.assertEqual(linked_item['expense_code'], '')
 
     def test_payment_list_this_month_scope_only_returns_current_month(self):
         from django.contrib.auth import get_user_model
         from apps.ai.services.query_service import QueryService
-        from apps.finance.models import Payment
+        from apps.finance.models import Expense, Payment
 
         User = get_user_model()
         user = User.objects.create_user(username='payment-this-month-user')
         now = timezone.now()
-        Payment.objects.create(amount=100, payment_date=now, remark='本月付款')
-        Payment.objects.create(amount=200, payment_date=now - timedelta(days=40), remark='上期付款')
+        expense = Expense.objects.create(
+            code='BX-PAY-MONTH', cost=300, pay_status=1, check_status=2, admin_id=user.pk)
+        Payment.objects.create(
+            expense_id=expense.pk, amount=100, payment_date=now, remark='本月付款')
+        Payment.objects.create(
+            expense_id=expense.pk, amount=200,
+            payment_date=now - timedelta(days=40), remark='上期付款')
 
         result = QueryService().handle_payment_list({'time_range': 'this_month'}, user)
         remarks = {item['remark'] for item in result['items']}

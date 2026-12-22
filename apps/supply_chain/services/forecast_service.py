@@ -1,7 +1,7 @@
 from datetime import timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 
 
 def _to_decimal(value):
@@ -32,14 +32,29 @@ def build_snapshot_payload(
     }
 
 
-def build_live_forecast_inputs(plan):
-    from apps.inventory.models import Inventory, InventoryItem, PurchaseOrderItem, SalesOrderItem
+def build_live_forecast_inputs(plan, *, user):
+    from apps.customer.crm.permissions import customer_scope
+    from apps.finance.access import finance_scope
+    from apps.inventory.access import inventory_scope, warehouse_scope
+    from apps.inventory.models import (
+        Inventory, InventoryItem, PurchaseOrder, PurchaseOrderItem, SalesOrder,
+        SalesOrderItem,
+    )
     from apps.production.models import ProductionPlan
+    from apps.production.access import production_plan_scope
 
     product = plan.product
     inventory_item = None
     if product is not None:
         inventory_item = InventoryItem.objects.filter(code=product.code).first()
+
+    visible_inventory = inventory_scope(user, Inventory.objects.all())
+    visible_sales_orders = SalesOrder.objects.filter(
+        Q(creator_id=user.pk) |
+        Q(customer_id__in=customer_scope(user).values('pk')) |
+        Q(warehouse_id__in=warehouse_scope(user).values('pk'))
+    )
+    visible_purchase_orders = finance_scope(user, PurchaseOrder.objects.all())
 
     history_start = plan.period_start - timedelta(days=90)
     shipped_quantity = Decimal('0')
@@ -49,32 +64,36 @@ def build_live_forecast_inputs(plan):
     if inventory_item is not None:
         shipped_quantity = SalesOrderItem.objects.filter(
             item=inventory_item,
+            sales_order_id__in=visible_sales_orders.values('pk'),
             sales_order__order_date__gte=history_start,
             sales_order__order_date__lt=plan.period_start,
             sales_order__status__in=[2, 3, 4],
         ).aggregate(total=Sum('shipped_quantity'))['total'] or Decimal('0')
         period_order_quantity = SalesOrderItem.objects.filter(
             item=inventory_item,
+            sales_order_id__in=visible_sales_orders.values('pk'),
             sales_order__order_date__range=[plan.period_start, plan.period_end],
             sales_order__status__in=[1, 2, 3, 4],
         ).aggregate(total=Sum('quantity'))['total'] or Decimal('0')
-        inventory_quantity = Inventory.objects.filter(item=inventory_item).aggregate(
+        inventory_quantity = visible_inventory.filter(item=inventory_item).aggregate(
             total=Sum('available_quantity'),
         )['total'] or Decimal('0')
         inbound_quantity = PurchaseOrderItem.objects.filter(
             item=inventory_item,
+            purchase_order_id__in=visible_purchase_orders.values('pk'),
             purchase_order__status__in=[1, 2, 3],
         ).aggregate(total=Sum('quantity'))['total'] or Decimal('0')
         received_quantity = PurchaseOrderItem.objects.filter(
             item=inventory_item,
+            purchase_order_id__in=visible_purchase_orders.values('pk'),
             purchase_order__status__in=[1, 2, 3],
         ).aggregate(total=Sum('received_quantity'))['total'] or Decimal('0')
         inbound_quantity = max(inbound_quantity - received_quantity, Decimal('0'))
 
-    active_plans = ProductionPlan.objects.filter(
+    active_plans = production_plan_scope(user, queryset=ProductionPlan.objects.filter(
         product=product,
         status__in=[1, 2, 3],
-    ) if product is not None else ProductionPlan.objects.none()
+    )) if product is not None else ProductionPlan.objects.none()
     period_plans = active_plans.filter(
         plan_start_date__lte=plan.period_end,
         plan_end_date__gte=plan.period_start,
@@ -155,14 +174,15 @@ def calculate_forecast_accuracy(predicted_quantity, actual_quantity):
     return ratio.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
 
 
-def build_forecast_trend_data(product=None):
+def build_forecast_trend_data(product=None, *, user):
     """Build historical forecast trend data for a product."""
-    from apps.supply_chain.models import DemandForecastPlan, DemandForecastResult, MaterialPreparationReview
+    from apps.supply_chain.access import supply_chain_scope
+    from apps.supply_chain.models import DemandForecastResult
     from django.db.models import Avg
 
-    base = DemandForecastResult.objects.select_related(
+    base = supply_chain_scope(user, DemandForecastResult.objects.select_related(
         "forecast_plan__product",
-    ).prefetch_related("forecast_plan__results", "reviews")
+    ).prefetch_related("reviews"))
     if product:
         base = base.filter(forecast_plan__product=product)
 

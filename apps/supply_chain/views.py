@@ -82,6 +82,7 @@ from .services.sample_service import (
     get_sample_statistics,
     is_pickup_overdue,
 )
+from .access import supply_chain_scope
 from .services.sequence_service import generate_business_code
 from .services.source_service import (
     create_outsource_from_plan, eligible_production_plans, has_usable_plan_bom,
@@ -176,25 +177,34 @@ def _coerce_price_payload_from_document(document):
     return payload
 
 
-def _build_outsource_inventory_lookup(material_codes):
+def _build_outsource_inventory_lookup(material_codes, user):
+    from apps.inventory.access import inventory_scope
+
     inventory_lookup = {}
-    for item in InventoryItem.objects.filter(code__in=material_codes, status=1):
+    inventory_rows = inventory_scope(
+        user,
+        Inventory.objects.select_related('item').filter(
+            item__code__in=material_codes, item__status=1),
+    )
+    inventory_items = {row.item_id: row.item for row in inventory_rows}
+    for item in inventory_items.values():
         inventory_lookup[item.code] = {
             'available_quantity': Decimal('0'),
             'specification': item.specification,
             'unit': item.unit,
             'id': item.pk,
         }
-    for item_code, available in Inventory.objects.filter(item__code__in=inventory_lookup).values_list('item__code', 'available_quantity'):
+    for item_code, available in inventory_rows.values_list(
+            'item__code', 'available_quantity'):
         inventory_lookup[item_code]['available_quantity'] += max(available, Decimal('0'))
     return inventory_lookup
 
 
-def _get_batch_approvable_pr_tasks():
-    return PRReviewTask.objects.filter(
+def _get_batch_approvable_pr_tasks(user):
+    return supply_chain_scope(user, PRReviewTask.objects.filter(
         status__in=[PRReviewTask.STATUS_AUTO_APPROVED, PRReviewTask.STATUS_RULE_MATCHED],
         recommended_action__in=[PRReviewRule.ACTION_APPROVE, PRReviewRule.ACTION_URGENT],
-    ).select_related('created_by', 'reviewer')
+    ).select_related('created_by', 'reviewer'))
 
 
 def _paginate_queryset(request, queryset, per_page=10):
@@ -250,52 +260,67 @@ def _source_snapshot_rows(snapshot):
     ]
 
 
-def _build_supply_chain_source_summary(inventory_summary=None):
+def _build_supply_chain_source_summary(user, inventory_summary=None):
+    from apps.inventory.access import inventory_scope
+    from apps.production.access import production_bom_scope, production_plan_scope
+    from apps.system.middleware.data_permission_middleware import DataScopeFilter
+
+    visible_products = DataScopeFilter.filter_by_data_owner(
+        user, Product.objects.all(), owner_field='admin_id')
+
     return {
-        'source_product_count': Product.objects.count(),
+        'source_product_count': visible_products.count(),
         'source_supplier_count': Supplier.objects.filter(is_active=True).count(),
-        'source_inventory_item_count': InventoryItem.objects.count(),
-        'source_production_plan_count': ProductionPlan.objects.count(),
-        'source_bom_count': BOM.objects.count(),
+        'source_inventory_item_count': InventoryItem.objects.filter(
+            pk__in=inventory_scope(user).values('item_id')).distinct().count(),
+        'source_production_plan_count': production_plan_scope(user).count(),
+        'source_bom_count': production_bom_scope(user).count(),
         'source_inventory_risk_count': sum(inventory_summary[key] for key in ('high_risk_count', 'medium_risk_count')) if inventory_summary else 0,
     }
 
 
 @login_required
 def dashboard(request):
-    inventory_summary = build_inventory_analysis_summary()
-    dashboard_insight = get_ai_insight('dashboard', 'inventory_overview')
+    inventory_summary = build_inventory_analysis_summary(request.user)
+    dashboard_insight = get_ai_insight('dashboard', 'inventory_overview', user=request.user)
+    forecasts = supply_chain_scope(request.user, DemandForecastPlan.objects.all())
+    preparation_reviews = supply_chain_scope(request.user, MaterialPreparationReview.objects.all())
+    outsource_orders = supply_chain_scope(request.user, OutsourceIssueOrder.objects.all())
+    pr_tasks = supply_chain_scope(request.user, PRReviewTask.objects.all())
+    price_reviews = supply_chain_scope(request.user, PriceReviewOrder.objects.all())
+    samples = supply_chain_scope(request.user, SampleRequest.objects.all())
     context = {
         'page_title': '供应链智能驾驶舱',
-        'forecast_count': DemandForecastPlan.objects.count(),
-        'forecast_pending_reviews': MaterialPreparationReview.objects.filter(status='pending').count(),
-        'outsource_shortage_count': OutsourceIssueOrder.objects.filter(status='shortage').count(),
-        'pr_manual_review_count': PRReviewTask.objects.filter(status='manual_review').count(),
-        'price_exception_count': PriceReviewConclusion.objects.filter(result='exception').count(),
-        'sample_pending_pickup_count': SampleRequest.objects.filter(status='pickup_pending').count(),
+        'forecast_count': forecasts.count(),
+        'forecast_pending_reviews': preparation_reviews.filter(status='pending').count(),
+        'outsource_shortage_count': outsource_orders.filter(status='shortage').count(),
+        'pr_manual_review_count': pr_tasks.filter(status='manual_review').count(),
+        'price_exception_count': price_reviews.filter(conclusion__result='exception').count(),
+        'sample_pending_pickup_count': samples.filter(status='pickup_pending').count(),
         'inventory_summary': inventory_summary,
-        'recent_forecasts': DemandForecastPlan.objects.order_by('-create_time')[:5],
-        'recent_samples': SampleRequest.objects.order_by('-create_time')[:5],
-        'recent_pr_tasks': PRReviewTask.objects.order_by('-create_time')[:5],
-        'has_forecast_history': DemandForecastResult.objects.exists(),
+        'recent_forecasts': forecasts.order_by('-create_time')[:5],
+        'recent_samples': samples.order_by('-create_time')[:5],
+        'recent_pr_tasks': pr_tasks.order_by('-create_time')[:5],
+        'has_forecast_history': DemandForecastResult.objects.filter(
+            forecast_plan_id__in=forecasts.values('pk')).exists(),
         'ai_dashboard_summary': dashboard_insight.content if dashboard_insight else '',
         'ai_dashboard_insight': dashboard_insight,
     }
-    context.update(_build_supply_chain_source_summary(inventory_summary))
+    context.update(_build_supply_chain_source_summary(request.user, inventory_summary))
     context['can_sync_sources'] = bool(source_sync_types(request.user))
     return render(request, 'supply_chain/dashboard.html', context)
 
 
 @login_required
 def inventory_analysis(request):
-    inventory_summary = build_inventory_analysis_summary()
-    deep_analysis = build_inventory_deep_analysis()
+    inventory_summary = build_inventory_analysis_summary(request.user)
+    deep_analysis = build_inventory_deep_analysis(request.user)
     top_risk_items = [
         f"{row['item'].name}:{row['status']}"
         for row in inventory_summary.get('risk_rows', [])
         if row.get('risk_level') in {'high', 'medium'}
     ][:5]
-    inventory_insight = get_ai_insight('inventory', 'inventory_overview')
+    inventory_insight = get_ai_insight('inventory', 'inventory_overview', user=request.user)
     context = {
         'page_title': '库存智能分析',
         'ai_inventory_summary': inventory_insight.content if inventory_insight else '',
@@ -310,7 +335,9 @@ def inventory_analysis(request):
 def forecast_list(request):
     search = (request.GET.get('search') or '').strip()
     status = (request.GET.get('status') or '').strip()
-    plans = DemandForecastPlan.objects.select_related('product').prefetch_related('results__reviews')
+    plans = supply_chain_scope(
+        request.user,
+        DemandForecastPlan.objects.select_related('product').prefetch_related('results__reviews'))
     if search:
         plans = plans.filter(
             Q(code__icontains=search) |
@@ -328,10 +355,10 @@ def forecast_list(request):
         'status': status,
         'status_choices': DemandForecastPlan.STATUS_CHOICES,
         'total_count': plans.count(),
-        'reviewing_count': DemandForecastPlan.objects.filter(status=DemandForecastPlan.STATUS_REVIEWING).count(),
-        'approved_count': DemandForecastPlan.objects.filter(status=DemandForecastPlan.STATUS_APPROVED).count(),
+        'reviewing_count': plans.filter(status=DemandForecastPlan.STATUS_REVIEWING).count(),
+        'approved_count': plans.filter(status=DemandForecastPlan.STATUS_APPROVED).count(),
     }
-    context.update(_build_supply_chain_source_summary())
+    context.update(_build_supply_chain_source_summary(request.user))
     return render(request, 'supply_chain/forecast_list.html', context)
 
 
@@ -358,9 +385,10 @@ def forecast_create(request):
 @login_required
 def forecast_detail(request, pk):
     plan = get_object_or_404(
-        DemandForecastPlan.objects.select_related('product', 'created_by').prefetch_related(
-            'snapshots', 'results__reviews',
-        ),
+        supply_chain_scope(request.user,
+            DemandForecastPlan.objects.select_related('product', 'created_by').prefetch_related(
+                'snapshots', 'results__reviews',
+            )),
         pk=pk,
     )
     latest_result = plan.results.order_by('-create_time').first()
@@ -370,7 +398,7 @@ def forecast_detail(request, pk):
         'plan': plan,
         'latest_result': latest_result,
         'latest_review': latest_review,
-        'live_inputs': build_live_forecast_inputs(plan),
+        'live_inputs': build_live_forecast_inputs(plan, user=request.user),
         'snapshots': plan.snapshots.order_by('-create_time')[:10],
         'results': plan.results.prefetch_related('reviews').order_by('-create_time')[:10],
         'events': _get_object_events('demand_forecast_plan', plan.id),
@@ -381,7 +409,8 @@ def forecast_detail(request, pk):
 
 @login_required
 def forecast_run(request, pk):
-    plan = get_object_or_404(DemandForecastPlan, pk=pk)
+    plan = get_object_or_404(
+        supply_chain_scope(request.user, DemandForecastPlan.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:forecast_detail', pk=pk)
     allowed_statuses = {
@@ -399,11 +428,12 @@ def forecast_run(request, pk):
         return redirect('supply_chain:forecast_detail', pk=pk)
 
     with transaction.atomic():
-        plan = DemandForecastPlan.objects.select_for_update().get(pk=pk)
+        plan = supply_chain_scope(
+            request.user, DemandForecastPlan.objects.select_for_update()).get(pk=pk)
         if plan.status not in allowed_statuses:
             messages.error(request, '预测计划状态已变化，请刷新页面后重试')
             return redirect('supply_chain:forecast_detail', pk=pk)
-        live_inputs = build_live_forecast_inputs(plan)
+        live_inputs = build_live_forecast_inputs(plan, user=request.user)
         payload = build_snapshot_payload(
             shipped_quantity=live_inputs['shipped_quantity'],
             inventory_quantity=live_inputs['inventory_quantity'],
@@ -434,9 +464,9 @@ def forecast_run(request, pk):
             manual_adjustment=payload['manual_adjustment'],
         )
         history_results = list(
-            DemandForecastResult.objects.filter(
+            supply_chain_scope(request.user, DemandForecastResult.objects.filter(
                 forecast_plan__product_id=plan.product_id,
-            ).order_by('-create_time')[:6]
+            )).order_by('-create_time')[:6]
         )
         ai_forecast = supply_chain_ai.generate_forecast(
             product_name=str(plan.product or plan.name),
@@ -505,7 +535,8 @@ def forecast_run(request, pk):
 @login_required
 def forecast_review(request, pk):
     review = get_object_or_404(
-        MaterialPreparationReview.objects.select_related('forecast_result__forecast_plan'),
+        supply_chain_scope(request.user,
+            MaterialPreparationReview.objects.select_related('forecast_result__forecast_plan')),
         pk=pk,
     )
     plan_id = review.forecast_result.forecast_plan_id
@@ -518,13 +549,14 @@ def forecast_review(request, pk):
         return redirect('supply_chain:forecast_detail', pk=plan_id)
     decision = form.cleaned_data['decision']
     with transaction.atomic():
-        review = MaterialPreparationReview.objects.select_for_update().select_related(
-            'forecast_result__forecast_plan',
-        ).get(pk=pk)
+        review = supply_chain_scope(request.user,
+            MaterialPreparationReview.objects.select_for_update().select_related(
+                'forecast_result__forecast_plan',
+            )).get(pk=pk)
         if review.status != MaterialPreparationReview.STATUS_PENDING:
             messages.error(request, '当前评审单已处理，请勿重复提交')
             return redirect('supply_chain:forecast_detail', pk=plan_id)
-        plan = DemandForecastPlan.objects.select_for_update().get(
+        plan = supply_chain_scope(request.user, DemandForecastPlan.objects.select_for_update()).get(
             pk=review.forecast_result.forecast_plan_id,
         )
         review.status = (
@@ -570,7 +602,8 @@ def forecast_review(request, pk):
 def outsource_list(request):
     search = (request.GET.get('search') or '').strip()
     status = (request.GET.get('status') or '').strip()
-    orders = OutsourceIssueOrder.objects.select_related('product', 'supplier', 'production_plan').prefetch_related('items')
+    orders = supply_chain_scope(request.user,
+        OutsourceIssueOrder.objects.select_related('product', 'supplier', 'production_plan').prefetch_related('items'))
     if search:
         orders = orders.filter(
             Q(code__icontains=search) |
@@ -589,20 +622,21 @@ def outsource_list(request):
         'status': status,
         'status_choices': OutsourceIssueOrder.STATUS_CHOICES,
         'total_count': orders.count(),
-        'shortage_count': OutsourceIssueOrder.objects.filter(status=OutsourceIssueOrder.STATUS_SHORTAGE).count(),
-        'ready_count': OutsourceIssueOrder.objects.filter(status=OutsourceIssueOrder.STATUS_READY).count(),
+        'shortage_count': orders.filter(status=OutsourceIssueOrder.STATUS_SHORTAGE).count(),
+        'ready_count': orders.filter(status=OutsourceIssueOrder.STATUS_READY).count(),
     }
-    context.update(_build_supply_chain_source_summary())
+    context.update(_build_supply_chain_source_summary(request.user))
     return render(request, 'supply_chain/outsource_list.html', context)
 
 
 @login_required
 def outsource_create(request):
     if request.method == 'POST':
-        form = OutsourceIssueOrderForm(request.POST)
+        form = OutsourceIssueOrderForm(request.POST, user=request.user)
         if form.is_valid() and form.cleaned_data['production_plan']:
             with transaction.atomic():
-                plan = eligible_production_plans().select_for_update().filter(pk=form.cleaned_data['production_plan'].pk).first()
+                plan = eligible_production_plans(request.user).select_for_update().filter(
+                    pk=form.cleaned_data['production_plan'].pk).first()
                 if not plan or not has_usable_plan_bom(plan) or plan.product_id != form.cleaned_data['product'].pk:
                     form.add_error('production_plan', '请选择产品一致且绑定有效BOM的生产计划')
                 else:
@@ -625,7 +659,7 @@ def outsource_create(request):
             messages.success(request, '委外发料单已创建')
             return redirect('supply_chain:outsource_list')
     else:
-        form = OutsourceIssueOrderForm()
+        form = OutsourceIssueOrderForm(user=request.user)
     return render(request, 'supply_chain/outsource_form.html', {
         'page_title': '新建委外发料单',
         'form': form,
@@ -635,9 +669,9 @@ def outsource_create(request):
 @login_required
 def outsource_detail(request, pk):
     order = get_object_or_404(
-        OutsourceIssueOrder.objects.select_related(
+        supply_chain_scope(request.user, OutsourceIssueOrder.objects.select_related(
             'product', 'supplier', 'production_plan__bom', 'created_by',
-        ).prefetch_related('items__inventory_item', 'status_logs'),
+        ).prefetch_related('items__inventory_item', 'status_logs')),
         pk=pk,
     )
     items = list(order.items.all())
@@ -669,7 +703,8 @@ def outsource_check(request, pk):
     if request.method != 'POST':
         return redirect('supply_chain:outsource_detail', pk=pk)
     with transaction.atomic():
-        return _check_outsource_order(request, get_object_or_404(OutsourceIssueOrder.objects.select_for_update(), pk=pk))
+        return _check_outsource_order(request, get_object_or_404(
+            supply_chain_scope(request.user, OutsourceIssueOrder.objects.select_for_update()), pk=pk))
 
 
 def _check_outsource_order(request, order):
@@ -680,7 +715,10 @@ def _check_outsource_order(request, order):
 
     bom = getattr(order.production_plan, 'bom', None)
     if bom is None and not order.production_plan_id and order.product_id:
-        candidates = list(BOM.objects.filter(product=order.product, status=True).order_by('pk')[:2])
+        from apps.production.access import production_bom_scope
+
+        candidates = list(production_bom_scope(request.user).filter(
+            product=order.product, status=True).order_by('pk')[:2])
         bom = candidates[0] if len(candidates) == 1 else None
     if bom is None or not bom.status or bom.product_id not in (None, order.product_id):
         messages.error(request, '未找到可用BOM，无法执行齐套校验')
@@ -690,7 +728,8 @@ def _check_outsource_order(request, order):
     if not lines or any(not line.material_code.strip() or line.quantity <= 0 for line in lines):
         messages.error(request, 'BOM缺少有效物料明细，请核对物料编码和用量')
         return redirect('supply_chain:outsource_detail', pk=pk)
-    inventory_lookup = _build_outsource_inventory_lookup({line.material_code for line in lines})
+    inventory_lookup = _build_outsource_inventory_lookup(
+        {line.material_code for line in lines}, request.user)
 
     with transaction.atomic():
         order.status = OutsourceIssueOrder.STATUS_CHECKING
@@ -774,14 +813,16 @@ def _check_outsource_order(request, order):
 
 @login_required
 def outsource_status_update(request, pk):
-    order = get_object_or_404(OutsourceIssueOrder, pk=pk)
+    order = get_object_or_404(
+        supply_chain_scope(request.user, OutsourceIssueOrder.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:outsource_detail', pk=pk)
 
     if request.POST.get('action') == 'update_supplier':
         form = OutsourceSupplierForm(request.POST)
         with transaction.atomic():
-            order = get_object_or_404(OutsourceIssueOrder.objects.select_for_update(), pk=pk)
+            order = get_object_or_404(
+                supply_chain_scope(request.user, OutsourceIssueOrder.objects.select_for_update()), pk=pk)
             if order.status not in OUTSOURCE_PREPARATION_STATUSES:
                 messages.error(request, '开始备料后不能变更委外供应商')
             elif not form.is_valid():
@@ -812,7 +853,8 @@ def outsource_status_update(request, pk):
     action = form.cleaned_data['action']
     transition = OUTSOURCE_STATUS_ACTIONS[action]
     with transaction.atomic():
-        order = OutsourceIssueOrder.objects.select_for_update().get(pk=pk)
+        order = supply_chain_scope(
+            request.user, OutsourceIssueOrder.objects.select_for_update()).get(pk=pk)
         if order.status not in transition['from_statuses']:
             messages.error(request, f'当前状态 {order.get_status_display()} 不允许执行该动作')
             return redirect('supply_chain:outsource_detail', pk=pk)
@@ -857,7 +899,8 @@ def pr_review_list(request):
     search = (request.GET.get('search') or '').strip()
     status = (request.GET.get('status') or '').strip()
     abnormal = (request.GET.get('abnormal') or '').strip()
-    tasks = PRReviewTask.objects.prefetch_related('matched_rules')
+    tasks = supply_chain_scope(request.user,
+        PRReviewTask.objects.prefetch_related('matched_rules'))
     if search:
         tasks = tasks.filter(
             Q(code__icontains=search) |
@@ -881,10 +924,10 @@ def pr_review_list(request):
         'status_choices': PRReviewTask.STATUS_CHOICES,
         'rules': PRReviewRule.objects.filter(is_active=True).order_by('priority'),
         'total_count': tasks.count(),
-        'manual_review_count': PRReviewTask.objects.filter(status=PRReviewTask.STATUS_MANUAL_REVIEW).count(),
-        'batch_ready_count': _get_batch_approvable_pr_tasks().count(),
+        'manual_review_count': tasks.filter(status=PRReviewTask.STATUS_MANUAL_REVIEW).count(),
+        'batch_ready_count': _get_batch_approvable_pr_tasks(request.user).count(),
     }
-    context.update(_build_supply_chain_source_summary())
+    context.update(_build_supply_chain_source_summary(request.user))
     return render(request, 'supply_chain/pr_review_list.html', context)
 
 
@@ -910,9 +953,10 @@ def pr_review_create(request):
 @login_required
 def pr_review_detail(request, pk):
     task = get_object_or_404(
-        PRReviewTask.objects.select_related('created_by', 'reviewer').prefetch_related(
+        supply_chain_scope(request.user,
+            PRReviewTask.objects.select_related('created_by', 'reviewer').prefetch_related(
             'matched_rules', 'evidence_items__rule',
-        ),
+        )),
         pk=pk,
     )
     action_labels = dict(PRReviewRule.ACTION_CHOICES)
@@ -939,7 +983,8 @@ def pr_review_detail(request, pk):
 
 @login_required
 def pr_review_evaluate(request, pk):
-    task = get_object_or_404(PRReviewTask, pk=pk)
+    task = get_object_or_404(
+        supply_chain_scope(request.user, PRReviewTask.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:pr_review_detail', pk=pk)
 
@@ -1034,7 +1079,8 @@ def pr_review_evaluate(request, pk):
 
 @login_required
 def pr_review_approve(request, pk):
-    task = get_object_or_404(PRReviewTask, pk=pk)
+    task = get_object_or_404(
+        supply_chain_scope(request.user, PRReviewTask.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:pr_review_detail', pk=pk)
 
@@ -1043,7 +1089,8 @@ def pr_review_approve(request, pk):
         messages.error(request, '审批备注无效')
         return redirect('supply_chain:pr_review_detail', pk=pk)
     with transaction.atomic():
-        task = PRReviewTask.objects.select_for_update().get(pk=pk)
+        task = supply_chain_scope(
+            request.user, PRReviewTask.objects.select_for_update()).get(pk=pk)
         if task.status in {PRReviewTask.STATUS_DONE, PRReviewTask.STATUS_REJECTED}:
             messages.error(request, '当前任务已处理，不能重复审批')
             return redirect('supply_chain:pr_review_detail', pk=pk)
@@ -1097,7 +1144,7 @@ def pr_review_batch_approve(request):
     note = form.cleaned_data['note']
     notify_ids = set()
     with transaction.atomic():
-        tasks = list(_get_batch_approvable_pr_tasks().select_for_update())
+        tasks = list(_get_batch_approvable_pr_tasks(request.user).select_for_update())
         if not tasks:
             messages.warning(request, '当前没有可批量审批的 PR 任务')
             return redirect('supply_chain:pr_review_list')
@@ -1141,7 +1188,8 @@ def pr_review_batch_approve(request):
 def price_review_list(request):
     search = (request.GET.get('search') or '').strip()
     status = (request.GET.get('status') or '').strip()
-    orders = PriceReviewOrder.objects.select_related('inventory_item', 'supplier', 'conclusion').prefetch_related('components', 'documents')
+    orders = supply_chain_scope(request.user,
+        PriceReviewOrder.objects.select_related('inventory_item', 'supplier', 'conclusion').prefetch_related('components', 'documents'))
     if search:
         orders = orders.filter(
             Q(code__icontains=search) |
@@ -1160,10 +1208,10 @@ def price_review_list(request):
         'status': status,
         'status_choices': PriceReviewOrder.STATUS_CHOICES,
         'total_count': orders.count(),
-        'exception_count': PriceReviewOrder.objects.filter(status=PriceReviewOrder.STATUS_EXCEPTION).count(),
-        'approved_count': PriceReviewOrder.objects.filter(status=PriceReviewOrder.STATUS_APPROVED).count(),
+        'exception_count': orders.filter(status=PriceReviewOrder.STATUS_EXCEPTION).count(),
+        'approved_count': orders.filter(status=PriceReviewOrder.STATUS_APPROVED).count(),
     }
-    context.update(_build_supply_chain_source_summary())
+    context.update(_build_supply_chain_source_summary(request.user))
     return render(request, 'supply_chain/price_review_list.html', context)
 
 
@@ -1189,9 +1237,9 @@ def price_review_create(request):
 @login_required
 def price_review_detail(request, pk):
     order = get_object_or_404(
-        PriceReviewOrder.objects.select_related(
+        supply_chain_scope(request.user, PriceReviewOrder.objects.select_related(
             'purchase_order', 'inventory_item', 'supplier', 'created_by',
-        ).prefetch_related('documents', 'components'),
+        ).prefetch_related('documents', 'components')),
         pk=pk,
     )
     price_history = PurchasePriceHistory.objects.none()
@@ -1199,6 +1247,10 @@ def price_review_detail(request, pk):
         price_history = PurchasePriceHistory.objects.filter(item=order.inventory_item)
         if order.supplier_id:
             price_history = price_history.filter(supplier=order.supplier)
+        from apps.system.middleware.data_permission_middleware import DataScopeFilter
+
+        price_history = DataScopeFilter.filter_by_data_owner(
+            request.user, price_history, owner_field='creator_id')
         price_history = price_history.select_related('supplier')[:12]
     history_values = [str(row.unit_price) for row in price_history]
     conclusion_result_labels = {
@@ -1250,7 +1302,8 @@ def price_review_detail(request, pk):
 
 @login_required
 def price_review_analyze(request, pk):
-    order = get_object_or_404(PriceReviewOrder.objects.select_related('inventory_item', 'supplier'), pk=pk)
+    order = get_object_or_404(supply_chain_scope(
+        request.user, PriceReviewOrder.objects.select_related('inventory_item', 'supplier')), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:price_review_detail', pk=pk)
 
@@ -1374,7 +1427,8 @@ def price_review_analyze(request, pk):
 
 @login_required
 def price_review_parse_document(request, pk):
-    order = get_object_or_404(PriceReviewOrder, pk=pk)
+    order = get_object_or_404(
+        supply_chain_scope(request.user, PriceReviewOrder.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:price_review_detail', pk=pk)
 
@@ -1427,7 +1481,8 @@ def price_review_parse_document(request, pk):
 def sample_list(request):
     search = (request.GET.get('search') or '').strip()
     status = (request.GET.get('status') or '').strip()
-    sample_requests = SampleRequest.objects.select_related('supplier', 'engineer', 'requested_by').prefetch_related('receipts', 'pickup_records')
+    sample_requests = supply_chain_scope(request.user,
+        SampleRequest.objects.select_related('supplier', 'engineer', 'requested_by').prefetch_related('receipts', 'pickup_records'))
     if search:
         sample_requests = sample_requests.filter(
             Q(code__icontains=search) |
@@ -1438,8 +1493,8 @@ def sample_list(request):
     if status:
         sample_requests = sample_requests.filter(status=status)
     page_obj = _paginate_queryset(request, sample_requests, per_page=8)
-    stats = get_sample_statistics()
-    sample_insight = get_ai_insight('sample', 'sample_priority')
+    stats = get_sample_statistics(request.user)
+    sample_insight = get_ai_insight('sample', 'sample_priority', user=request.user)
     context = {
         'page_title': '打样管理',
         'requests': page_obj,
@@ -1448,13 +1503,13 @@ def sample_list(request):
         'status': status,
         'status_choices': SampleRequest.STATUS_CHOICES,
         'total_count': sample_requests.count(),
-        'pickup_pending_count': SampleRequest.objects.filter(status=SampleRequest.STATUS_PICKUP_PENDING).count(),
-        'picked_up_count': SampleRequest.objects.filter(status=SampleRequest.STATUS_PICKED_UP).count(),
+        'pickup_pending_count': sample_requests.filter(status=SampleRequest.STATUS_PICKUP_PENDING).count(),
+        'picked_up_count': sample_requests.filter(status=SampleRequest.STATUS_PICKED_UP).count(),
         'overdue_pickup_count': stats['overdue_count'],
         'ai_sample_advice': sample_insight.content if sample_insight else '',
         'ai_sample_insight': sample_insight,
     }
-    context.update(_build_supply_chain_source_summary())
+    context.update(_build_supply_chain_source_summary(request.user))
     return render(request, 'supply_chain/sample_list.html', context)
 
 
@@ -1481,9 +1536,9 @@ def sample_create(request):
 @login_required
 def sample_detail(request, pk):
     sample_request = get_object_or_404(
-        SampleRequest.objects.select_related(
+        supply_chain_scope(request.user, SampleRequest.objects.select_related(
             'supplier', 'engineer', 'requested_by',
-        ).prefetch_related('receipts', 'pickup_records'),
+        ).prefetch_related('receipts', 'pickup_records')),
         pk=pk,
     )
     latest_receipt = sample_request.receipts.order_by('-received_at').first()
@@ -1494,7 +1549,7 @@ def sample_detail(request, pk):
         'pickup_overdue': bool(
             latest_receipt
             and sample_request.status == SampleRequest.STATUS_PICKUP_PENDING
-            and is_pickup_overdue(latest_receipt.received_at)
+            and is_pickup_overdue(latest_receipt.received_at, current_time=timezone.now())
         ),
         'events': _get_object_events('sample_request', sample_request.id),
     }
@@ -1503,7 +1558,8 @@ def sample_detail(request, pk):
 
 @login_required
 def sample_receive(request, pk):
-    sample_request = get_object_or_404(SampleRequest, pk=pk)
+    sample_request = get_object_or_404(
+        supply_chain_scope(request.user, SampleRequest.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:sample_detail', pk=pk)
 
@@ -1526,7 +1582,8 @@ def sample_receive(request, pk):
     photo_file = form.cleaned_data.get('photo_file')
     photo_path = ''
     with transaction.atomic():
-        sample_request = SampleRequest.objects.select_for_update().get(pk=pk)
+        sample_request = supply_chain_scope(
+            request.user, SampleRequest.objects.select_for_update()).get(pk=pk)
         if sample_request.status not in {SampleRequest.STATUS_DRAFT, SampleRequest.STATUS_ORDERED}:
             messages.error(request, '打样单状态已变化，请刷新页面后重试')
             return redirect('supply_chain:sample_detail', pk=pk)
@@ -1571,7 +1628,8 @@ def sample_receive(request, pk):
 
 @login_required
 def sample_pickup(request, pk):
-    sample_request = get_object_or_404(SampleRequest, pk=pk)
+    sample_request = get_object_or_404(
+        supply_chain_scope(request.user, SampleRequest.objects.all()), pk=pk)
     if request.method != 'POST':
         return redirect('supply_chain:sample_detail', pk=pk)
 
@@ -1593,7 +1651,8 @@ def sample_pickup(request, pk):
         current_time=picked_at,
     )
     with transaction.atomic():
-        sample_request = SampleRequest.objects.select_for_update().get(pk=pk)
+        sample_request = supply_chain_scope(
+            request.user, SampleRequest.objects.select_for_update()).get(pk=pk)
         if sample_request.status != SampleRequest.STATUS_PICKUP_PENDING:
             messages.error(request, '打样单状态已变化，请刷新页面后重试')
             return redirect('supply_chain:sample_detail', pk=pk)
@@ -1666,7 +1725,8 @@ sample_pickup.permission_required = 'user.change_supply_chain_sample'
 @login_required
 def sample_remind(request, pk):
     """Send overdue pickup reminder for a sample request."""
-    sample_request = get_object_or_404(SampleRequest.objects.prefetch_related("receipts"), pk=pk)
+    sample_request = get_object_or_404(
+        supply_chain_scope(request.user, SampleRequest.objects.prefetch_related("receipts")), pk=pk)
     if request.method != "POST":
         return redirect("supply_chain:sample_detail", pk=pk)
     if sample_request.status != SampleRequest.STATUS_PICKUP_PENDING:
@@ -1679,14 +1739,15 @@ def sample_remind(request, pk):
         return redirect("supply_chain:sample_detail", pk=pk)
 
     from .services.sample_service import build_reminder_message, is_pickup_overdue
-    if not is_pickup_overdue(latest_receipt.received_at):
+    now = timezone.now()
+    if not is_pickup_overdue(latest_receipt.received_at, current_time=now):
         messages.warning(request, "尚未超期，可稍后再次提醒")
         return redirect("supply_chain:sample_detail", pk=pk)
 
     new_count = (latest_receipt.reminder_count or 0) + 1
     reminder = build_reminder_message(sample_request, latest_receipt, latest_receipt.reminder_count)
     with transaction.atomic():
-        latest_receipt.pickup_reminded_at = timezone.now()
+        latest_receipt.pickup_reminded_at = now
         latest_receipt.reminder_count = new_count
         latest_receipt.save(update_fields=["pickup_reminded_at", "reminder_count"])
 
@@ -1719,7 +1780,7 @@ def sample_remind(request, pk):
 @login_required
 def sample_statistics(request):
     """Sample monthly/quarterly statistics dashboard."""
-    stats = get_sample_statistics()
+    stats = get_sample_statistics(request.user)
     context = {
         "page_title": "打样台账统计",
         **stats,
@@ -1735,13 +1796,17 @@ def forecast_trend(request):
     if product_id:
         if not product_id.isascii() or not product_id.isdecimal() or len(product_id) > 18:
             return HttpResponseBadRequest('产品参数无效')
-        product = get_object_or_404(Product, pk=int(product_id))
-    trend = build_forecast_trend_data(product=product)
+        visible_product_ids = supply_chain_scope(
+            request.user, DemandForecastPlan.objects.all()).values('product_id')
+        product = get_object_or_404(Product.objects.filter(pk__in=visible_product_ids), pk=int(product_id))
+    trend = build_forecast_trend_data(product=product, user=request.user)
     context = {
         "page_title": "预测历史趋势",
         "product": product,
         "product_id": product_id,
-        "products": Product.objects.filter(pk__in=DemandForecastPlan.objects.values('product_id')).order_by('name', 'pk'),
+        "products": Product.objects.filter(
+            pk__in=supply_chain_scope(request.user, DemandForecastPlan.objects.all()).values('product_id')
+        ).order_by('name', 'pk'),
         **trend,
     }
     return render(request, "supply_chain/forecast_trend.html", context)
@@ -1750,7 +1815,7 @@ def forecast_trend(request):
 @login_required
 def price_review_report(request):
     """Price review cost breakdown report."""
-    report = build_price_review_report()
+    report = build_price_review_report(request.user)
     context = {
         "page_title": "单价复核成本报表",
         **report,
@@ -1762,16 +1827,17 @@ def price_review_report(request):
 def forecast_qa(request, pk):
     """Conversational Q&A about a forecast plan."""
     plan = get_object_or_404(
-        DemandForecastPlan.objects.prefetch_related("results__reviews"),
+        supply_chain_scope(request.user,
+            DemandForecastPlan.objects.prefetch_related("results__reviews")),
         pk=pk,
     )
     result = plan.results.order_by("-create_time").first()
     qa_context = {}
     if result:
         history = list(
-            DemandForecastResult.objects.filter(
+            supply_chain_scope(request.user, DemandForecastResult.objects.filter(
                 forecast_plan__product_id=plan.product_id,
-            ).exclude(forecast_plan_id=plan.id).order_by("-create_time")[:5]
+            )).exclude(forecast_plan_id=plan.id).order_by("-create_time")[:5]
         )
         qa_context = {
             "result": result,
@@ -1848,7 +1914,7 @@ def outsource_generate_from_plan(request):
         plan_ids = {int(pk) for pk in raw_ids}
         created_count = 0
         with transaction.atomic():
-            for plan in eligible_production_plans().select_for_update().filter(pk__in=plan_ids).order_by('pk'):
+            for plan in eligible_production_plans(request.user).select_for_update().filter(pk__in=plan_ids).order_by('pk'):
                 if has_usable_plan_bom(plan):
                     _, created = create_outsource_from_plan(plan, request.user)
                     created_count += int(created)
@@ -1856,7 +1922,7 @@ def outsource_generate_from_plan(request):
         messages.success(request, f'已生成 {created_count} 条委外发料单，跳过 {len(plan_ids) - created_count} 条已有单据或不符合生成条件的计划')
         return redirect("supply_chain:outsource_list")
 
-    plans = eligible_production_plans().select_related('product', 'bom').annotate(
+    plans = eligible_production_plans(request.user).select_related('product', 'bom').annotate(
         has_existing=Exists(OutsourceIssueOrder.objects.filter(production_plan_id=OuterRef('pk'))),
         bom_has_lines=Exists(BOMItem.objects.filter(bom_id=OuterRef('bom_id'))),
         bom_has_invalid_lines=Exists(BOMItem.objects.filter(bom_id=OuterRef('bom_id'), quantity__lte=0)),
