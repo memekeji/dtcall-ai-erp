@@ -424,12 +424,10 @@ def direct_service_base():
     return OFFICIAL_LICENSE_BASE
 
 
-def request_official(endpoint, payload, *, method='POST', headers=None, timeout=3.0):
-    with httpx.Client(timeout=httpx.Timeout(timeout, connect=2.0), follow_redirects=False) as client:
+def request_official(endpoint, payload, *, method='POST', headers=None, timeout=10.0):
+    with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(5.0, timeout)), follow_redirects=False) as client:
         request_data = {'params': payload} if method == 'GET' else {'json': payload}
         response = client.request(method, f'{direct_service_base()}/{endpoint}', headers=headers, **request_data)
-        if method == 'DELETE' and response.status_code == 409:
-            return None
         response.raise_for_status()
         data = response.json()
     if not isinstance(data, dict) or data.get('code') not in (0, 200, 201):
@@ -450,6 +448,7 @@ def set_telemetry(enabled, *, cli_lock=None):
         state.data.update(telemetry_choice=choice, telemetry_cli_locked=locked, consent_version=version,
                           consent_at=int(time.time() * 1000) if accepted else 0,
                           telemetry_epoch=state.telemetry_epoch + 1, reported_at=0, telemetry_due=0,
+                          telemetry_last_error='', telemetry_failures=0,
                           delete_pending=bool(not accepted and state.uuid and state.telemetry_choice == 'accepted') or state.delete_pending)
         if _save(state):
             return state
@@ -533,10 +532,11 @@ def sync_once():
     if not state.delete_pending and (not enabled or now - state.reported_at < SEVEN_DAYS):
         return
     state.data['telemetry_due'] = now + RETRY_DELAY
+    state.data['telemetry_last_attempt_at'] = now
     if not _save(state):
         return
     try:
-        key = _fernet().decrypt(state.instance_key.encode()).decode()
+        key = _instance_secret(state)
         headers = {'Authorization': f'Bearer {key}', 'X-DTCall-Telemetry-Epoch': str(state.telemetry_epoch)}
         if state.delete_pending:
             # Use the prior epoch if the administrator already opted back in.
@@ -547,18 +547,40 @@ def sync_once():
         else:
             request_official('telemetry', statistics(state.uuid), headers=headers)
             changes = {'reported_at': now, 'telemetry_due': now + SEVEN_DAYS}
-        for _ in range(5):
-            current = get_state()
-            if current.telemetry_epoch != state.telemetry_epoch:
-                break
-            current.data.update(changes)
-            if _save(current):
-                break
-    except (httpx.HTTPError, DatabaseError, InvalidToken, ValueError, OSError):
-        logger.debug('统计同步暂不可用，下次自动重试')
+        changes.update(telemetry_last_error='', telemetry_failures=0)
+    except (httpx.HTTPError, DatabaseError, InvalidToken, ValueError, OSError) as exc:
+        error = f'HTTP_{exc.response.status_code}' if isinstance(exc, httpx.HTTPStatusError) else type(exc).__name__
+        failures = min(state.data.get('telemetry_failures', 0) + 1, 9)
+        delay = min(RETRY_DELAY * 2 ** (failures - 1), 24 * 60 * 60 * 1000)
+        changes = {'telemetry_last_error': error, 'telemetry_failures': failures,
+                   'telemetry_due': now + delay - secrets.randbelow(delay // 10)}
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 409:
+            try:
+                conflict = exc.response.json()['data']
+                epoch, withdrawn = conflict['serverTelemetryEpoch'], conflict['telemetryWithdrawn']
+                if type(epoch) is int and state.telemetry_epoch <= epoch < 2 ** 53 and type(withdrawn) is bool:
+                    # A server-side withdrawal must never be undone by an automatic retry.
+                    if withdrawn and not state.delete_pending:
+                        changes.update(telemetry_choice='declined', consent_version='', consent_at=0,
+                                       telemetry_epoch=epoch, reported_at=0, delete_pending=False)
+                    else:
+                        changes['telemetry_epoch'] = epoch + (2 if state.delete_pending and enabled else 1)
+            except (KeyError, TypeError, ValueError):
+                pass
+        logger.warning('部署统计%s未完成：%s；将自动重试', '删除' if state.delete_pending else '上报', error)
+    for _ in range(5):
+        current = get_state()
+        if ((current.uuid, current.telemetry_epoch) != (state.uuid, state.telemetry_epoch)
+                or current.data.get('telemetry_last_attempt_at') != now):
+            break
+        current.data.update(changes)
+        if _save(current):
+            break
 
 
 def _sync_license(state):
+    error = 'REJECTED_RESPONSE'
+    started = now_ms()
     try:
         binding = direct_binding(state)
         headers = {'Authorization': 'Bearer ' + _instance_secret(state)}
@@ -569,6 +591,8 @@ def _sync_license(state):
             accepted = accept_bound_license(result)
             if not accepted:
                 logger.warning('Official signed license was rejected')
+            else:
+                error = ''
             return accepted
         if release_guard.PUBLIC_KEY:
             logger.warning('Protected release requires a signed v3 commercial license; legacy response ignored')
@@ -576,22 +600,35 @@ def _sync_license(state):
         if not accept_direct_license(state, result, binding, now_ms()):
             logger.warning('部署授权未更新：官网响应身份或时序不匹配；保留本地缓存')
             return False
+        error = ''
         return True
     except httpx.HTTPStatusError as exc:
+        error = f'HTTP_{exc.response.status_code}'
         if exc.response.status_code == 409:
             state.data['direct_denied'] = True
             _save(state)
         logger.warning('部署授权未同步：官网返回 HTTP %s', exc.response.status_code)
         return False
     except httpx.RequestError:
+        error = 'CONNECTION_FAILED'
         logger.warning('部署授权未同步：无法连接官网；保留本地缓存')
         return False
     except InvalidToken:
+        error = 'CREDENTIAL_DECRYPTION_FAILED'
         logger.warning('部署授权未同步：无法解密部署凭据；请检查 DJANGO_SECRET_KEY 是否变更')
         return False
     except (KeyError, OSError, TypeError, ValueError, AttributeError):
+        error = 'INVALID_RESPONSE_OR_BINDING'
         logger.warning('部署授权未同步：请检查授权地址及官网接口响应；保留本地缓存')
         return False
+    finally:
+        for _ in range(5):
+            current = get_state()
+            if current.instance_key != state.instance_key or current.data.get('license_last_attempt_at', 0) > started:
+                break
+            current.data.update(license_last_attempt_at=started, license_last_error=error)
+            if _save(current):
+                break
 
 
 def refresh_license():
@@ -622,11 +659,13 @@ def _sync_loop():
     while True:
         try:
             close_old_connections()
-            sync_once()
-        except (DatabaseError, ValueError):
-            logger.debug('部署状态暂不可用')
-        finally:
-            close_old_connections()
+            try:
+                sync_once()
+            finally:
+                close_old_connections()
+        except Exception as exc:
+            # Do not log exception details that may contain request or database data.
+            logger.warning('部署同步任务异常：%s；下轮继续', type(exc).__name__)
         time.sleep(60)
 
 

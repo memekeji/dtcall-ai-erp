@@ -31,8 +31,7 @@ def status_view(request):
         if payload in ({'refreshRenewal': True}, {'refreshAuthorization': True}):
             if not request.user.is_superuser:
                 return HttpResponseForbidden('仅部署管理员可以验证续费结果。')
-            state = deployment.get_state()
-            verified = deployment.refresh_license() if state.uuid else False
+            verified = deployment.refresh_license()
         elif deployment.accept_relay(payload):
             verified = True
         else:
@@ -44,7 +43,13 @@ def status_view(request):
     relay = deployment.relay_offer(state, force=verified is False) if request.method == 'GET' or verified is False else None
     status = deployment.license_status(state)
     return JsonResponse({'uuid': state.uuid, 'status': status, 'relay': relay, 'verified': verified,
-                         'canVerify': request.user.is_superuser and bool(state.uuid),
+                         'canVerify': request.user.is_superuser,
+                         **({'sync': {
+                             key: state.data.get(key) for key in (
+                                 'license_last_attempt_at', 'license_last_error',
+                                 'telemetry_last_attempt_at', 'telemetry_last_error', 'reported_at',
+                             )
+                         }} if request.user.is_superuser else {}),
                          'canRenew': request.user.is_superuser and bool(state.uuid) and status in RENEWABLE,
                          'needsChoice': request.user.is_superuser and state.telemetry_choice != 'declined'
                          and state.data.get('consent_version') != deployment.CONSENT_VERSION

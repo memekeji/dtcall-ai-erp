@@ -432,6 +432,66 @@ class DeploymentTests(TestCase):
         self.assertFalse(self.state.delete_pending)
 
     @patch('apps.system.deployment.request_official')
+    def test_delete_conflict_is_not_an_acknowledgement(self, send):
+        deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now)
+        deployment.set_telemetry(True)
+        deployment.set_telemetry(False)
+        response = httpx.Response(409, request=httpx.Request('DELETE', 'https://www.dtcall.cn/api/public/deployments/telemetry'))
+        send.side_effect = httpx.HTTPStatusError('conflict', request=response.request, response=response)
+        deployment.sync_once()
+        state = deployment.get_state()
+        self.assertTrue(state.delete_pending)
+        self.assertEqual(state.data['telemetry_last_error'], 'HTTP_409')
+        self.assertGreater(state.telemetry_due, self.now)
+        send.side_effect = None
+        send.return_value = {}
+        state.data['telemetry_due'] = 0
+        self.assertTrue(deployment._save(state))
+        deployment.sync_once()
+        self.assertFalse(deployment.get_state().delete_pending)
+        self.assertEqual(deployment.get_state().data['telemetry_last_error'], '')
+
+    @patch('apps.system.deployment.request_official')
+    def test_epoch_conflict_recovers_without_resurrecting_withdrawn_statistics(self, send):
+        deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now)
+        deployment.set_telemetry(True)
+        for withdrawn in (False, True):
+            state = deployment.get_state()
+            epoch = state.telemetry_epoch + 10
+            response = httpx.Response(409, request=httpx.Request('POST', 'https://www.dtcall.cn/'),
+                                      json={'data': {'serverTelemetryEpoch': epoch, 'telemetryWithdrawn': withdrawn}})
+            send.side_effect = httpx.HTTPStatusError('conflict', request=response.request, response=response)
+            deployment.sync_once()
+            state = deployment.get_state()
+            self.assertEqual(state.telemetry_epoch, epoch if withdrawn else epoch + 1)
+            self.assertEqual(state.telemetry_choice, 'declined' if withdrawn else 'accepted')
+            state.data['telemetry_due'] = 0
+            self.assertTrue(deployment._save(state))
+        send.reset_mock()
+        deployment.sync_once()
+        send.assert_not_called()
+        deployment.set_telemetry(True)
+        self.assertEqual(deployment.get_state().telemetry_epoch, epoch + 1)
+
+    def test_http_delete_conflict_raises_and_does_not_return_success(self):
+        response = httpx.Response(409, request=httpx.Request('DELETE', 'https://www.dtcall.cn/'))
+        with patch('apps.system.deployment.httpx.Client') as client:
+            client.return_value.__enter__.return_value.request.return_value = response
+            with self.assertRaises(httpx.HTTPStatusError):
+                deployment.request_official('telemetry', {'uuid': UUID}, method='DELETE')
+            self.assertEqual(client.call_args.kwargs['timeout'].connect, 5.0)
+
+    def test_sync_worker_survives_unexpected_exception_without_logging_secrets(self):
+        with patch('apps.system.deployment.sync_once', side_effect=[RuntimeError('secret-must-not-appear'), None]) as sync:
+            with patch('apps.system.deployment.time.sleep', side_effect=[None, InterruptedError]):
+                with patch('apps.system.deployment.close_old_connections'):
+                    with self.assertLogs(deployment.logger, level='WARNING') as logs:
+                        with self.assertRaises(InterruptedError):
+                            deployment._sync_loop()
+        self.assertEqual(sync.call_count, 2)
+        self.assertNotIn('secret-must-not-appear', ''.join(logs.output))
+
+    @patch('apps.system.deployment.request_official')
     def test_previous_consent_does_not_authorize_network_collection(self, send):
         from apps.user.models import Admin
 
@@ -546,11 +606,12 @@ class DeploymentTests(TestCase):
             host, port = sock.getsockname()
         site = f'http://{host}:{port}'
         password = secrets.token_urlsafe(24)
-        env = dict(os.environ, DTCALL_SITE_ADDR=f'{host}:{port}', DTCALL_SITE_MYSQL_DSN='',
-                   DTCALL_LICENSE_PRIVATE_KEY='')
         with tempfile.TemporaryDirectory() as directory:
             storage = Path(directory) / 'storage'
             storage.mkdir()
+            env = dict(os.environ, DTCALL_SITE_ADDR=f'{host}:{port}', DTCALL_SITE_MYSQL_DSN='',
+                       DTCALL_LICENSE_PRIVATE_KEY='', DTCALL_SITE_STORAGE='json-dev',
+                       DTCALL_SITE_DATA_FILE=str(storage / 'official-site.json'))
             (storage / 'official-site.json').write_text(json.dumps({'users': [
                 {'id': 1, 'username': 'admin', 'password': password, 'displayName': 'Test Admin', 'role': '系统管理员', 'status': 'active'},
             ]}), encoding='utf-8')
@@ -592,7 +653,12 @@ class DeploymentTests(TestCase):
             uuid = deployment.get_state().uuid
             self.assertTrue(uuid)
             self.assertEqual(deployment.license_status(), 'active')
-            self.assertEqual(listed(), {uuid: {'uuid': uuid, 'expiresAt': None, 'status': 'active', 'lastReport': None, 'telemetry': None}})
+            rows = listed()
+            self.assertEqual(set(rows), {uuid})
+            self.assertEqual({key: rows[uuid][key] for key in ('uuid', 'expiresAt', 'status', 'lastReport', 'telemetry')},
+                             {'uuid': uuid, 'expiresAt': None, 'status': 'active', 'lastReport': None, 'telemetry': None})
+            self.assertTrue(rows[uuid]['firstDetectedAt'])
+            self.assertTrue(rows[uuid]['lastLicenseContact'])
             first = deployment.get_state()
             DeploymentRecord.objects.filter(pk=1).delete()
             with override_settings(TELEMETRY_DISABLED=True):
