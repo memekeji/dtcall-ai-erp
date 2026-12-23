@@ -261,6 +261,7 @@ class WorkflowWebhook(models.Model):
         choices=TRIGGER_TYPES,
         verbose_name='触发类型')
     webhook_url = models.URLField(max_length=500, verbose_name='Webhook URL')
+    # 明文存储，计划迁移 EncryptedAPIKeyField
     secret_key = models.CharField(
         max_length=100, blank=True, verbose_name='密钥')
     headers = models.JSONField(default=dict, blank=True, verbose_name='请求头')

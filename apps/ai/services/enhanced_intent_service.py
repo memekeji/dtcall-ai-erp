@@ -1504,6 +1504,7 @@ class EnhancedIntentService:
                 'ai_configured': True,
                 'model_provider': ai_config.get('provider'),
                 'model_name': ai_config.get('model_name'),
+                'token_usage': getattr(ai_client, 'last_usage', None),
             }
             payload = self._decorate_response_with_recognition_meta(payload, intent_result)
             payload = self._attach_mcp_context(payload, intent_result or payload, query)

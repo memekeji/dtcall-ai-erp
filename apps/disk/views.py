@@ -24,6 +24,7 @@ from apps.department.models import Department
 import os
 import json
 import uuid
+import secrets
 import logging
 import hashlib
 from functools import wraps
@@ -962,11 +963,8 @@ class FileShareCreateView(BaseDiskView):
             return JsonResponse({'code': 1, 'msg': f'创建失败: {str(e)}'})
 
     def generate_share_code(self):
-        """生成安全的分享码"""
-        while True:
-            code = ''.join(uuid.uuid4().hex[:8].upper())
-            if not DiskShare.objects.filter(share_code=code).exists():
-                return code
+        """生成安全的分享码：secrets.token_urlsafe(16) 约22字符，熵约128bit"""
+        return secrets.token_urlsafe(16)
 
     def get_share_item(self, user, share_type, item_id):
         if share_type == 'file':

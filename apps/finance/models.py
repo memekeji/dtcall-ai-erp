@@ -157,11 +157,21 @@ class Expense(models.Model):
     def get_pay_status_display(self):
         return FinanceStatusMapping.PAY_STATUS_MAP.get(self.pay_status, "未知")
 
+    @property
+    def approval_status_display(self):
+        """优先从关联 Approval 对象读取审批状态展示文字；无关联时退回 check_status。"""
+        try:
+            if self.approval_id and self.approval:
+                return FinanceStatusMapping.CHECK_STATUS_MAP.get(self.approval.status, "未知")
+        except Exception:
+            pass
+        return self.get_check_status_display()
+
 
 class Income(models.Model):
     """回款记录"""
 
-    invoice_id = models.BigIntegerField(default=0, verbose_name="关联发票ID")
+    invoice_id = models.BigIntegerField(default=0, db_index=True, verbose_name="关联发票ID")
     order_id = models.IntegerField(default=0, db_index=True, verbose_name="关联销售订单ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="到账金额"
@@ -184,7 +194,7 @@ class Income(models.Model):
 class InvoiceVerifyRecord(models.Model):
     """发票核销记录"""
 
-    invoice_id = models.BigIntegerField(default=0, verbose_name="关联发票ID")
+    invoice_id = models.BigIntegerField(default=0, db_index=True, verbose_name="关联发票ID")
     income = models.ForeignKey(
         Income,
         on_delete=models.CASCADE,
@@ -292,6 +302,11 @@ class Invoice(models.Model):
     def get_invoice_type_display(self):
         return FinanceStatusMapping.INVOICE_TYPE_MAP.get(self.invoice_type, "未知")
 
+    @property
+    def crm_invoice(self):
+        """便捷属性：返回与该财务发票确定性关联的 CRM 客户发票（若有）。"""
+        return self.crm_invoices.first()
+
 
 class Payment(models.Model):
     """付款记录"""
@@ -332,6 +347,14 @@ class InvoiceRequest(models.Model):
         ("invoiced", "已开票"),
     ]
 
+    approval = models.OneToOneField(
+        'approval.Approval',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='invoice_request_record',
+        verbose_name='审批实例',
+    )
     order_id = models.IntegerField(default=0, verbose_name="关联订单ID")
     delivery_note = models.ForeignKey(
         "inventory.DeliveryNote", on_delete=models.PROTECT, null=True, blank=True,
@@ -356,7 +379,7 @@ class InvoiceRequest(models.Model):
     reviewer_id = models.IntegerField(default=0, verbose_name="审核人ID")
     review_time = models.BigIntegerField(default=0, verbose_name="审核时间")
     review_comment = models.TextField(blank=True, verbose_name="审核意见")
-    invoice_id = models.IntegerField(default=0, verbose_name="关联发票ID")
+    invoice_id = models.IntegerField(default=0, db_index=True, verbose_name="关联发票ID")
     invoice_time = models.BigIntegerField(default=0, verbose_name="开票时间")
     create_time = models.PositiveBigIntegerField(default=0, verbose_name="创建时间")
     remark = models.TextField(blank=True, verbose_name="备注")
@@ -1113,7 +1136,7 @@ class AccountsReceivable(models.Model):
     code = models.CharField(max_length=100, default="", verbose_name="应收编号")
     customer_id = models.IntegerField(default=0, verbose_name="客户ID")
     order_id = models.IntegerField(default=0, db_index=True, verbose_name="订单ID")
-    invoice_id = models.BigIntegerField(default=0, verbose_name="发票ID")
+    invoice_id = models.BigIntegerField(default=0, db_index=True, verbose_name="发票ID")
     amount = models.DecimalField(
         max_digits=15, decimal_places=2, verbose_name="应收金额"
     )

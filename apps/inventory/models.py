@@ -359,6 +359,12 @@ class Inventory(models.Model):
             models.Index(fields=['batch_number']),
             models.Index(fields=['status']),
         ]
+        constraints = [
+            models.CheckConstraint(
+                check=models.Q(quantity__gte=0),
+                name='inventory_quantity_nonneg',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.item.code} - {self.warehouse.code} - {self.quantity}"
@@ -1469,6 +1475,14 @@ class SalesOrder(models.Model):
     remark = models.TextField(blank=True, verbose_name='备注')
     create_time = models.DateTimeField(auto_now_add=True, verbose_name='创建时间')
     update_time = models.DateTimeField(auto_now=True, verbose_name='更新时间')
+    crm_order = models.ForeignKey(
+        'customer.CustomerOrder',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='inventory_orders',
+        verbose_name='CRM订单关联',
+    )
 
     class Meta:
         db_table = 'inventory_sales_order'

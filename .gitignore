@@ -137,3 +137,9 @@ project_knowledge.db
 
 # Isolated release compiler environment
 .release-venv/
+
+# Security audit additions
+requirements_docx_extract.txt
+requirements_xlsx_extract.txt
+.merge-backup/
+LYCC对接说明文档v6.3.pdf

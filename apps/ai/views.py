@@ -2497,6 +2497,7 @@ class AIChatStreamView(LoginRequiredMixin, CreateView):
                 'components': payload.get('components') or [],
                 'citations': payload.get('citations') or [],
                 'grounded': payload.get('grounded'),
+                'token_usage': payload.get('token_usage'),
             }
             if isinstance(task, dict) and task.get('execution_mode') == 'input_form':
                 task['input_message_id'] = ai_message.pk

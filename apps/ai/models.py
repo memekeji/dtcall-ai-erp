@@ -14,26 +14,25 @@ class EncryptedAPIKeyField(models.CharField):
         super().__init__(*args, **kwargs)
 
     def get_prep_value(self, value):
-        """保存时加密"""
+        """保存时加密；加密失败直接抛出，避免明文静默落库。"""
         if value and not value.startswith('enc_'):
-            try:
-                from django.conf import settings
-                from cryptography.fernet import Fernet
-                import base64
-                import hashlib
+            from django.conf import settings
+            from cryptography.fernet import Fernet
+            import base64
+            import hashlib
 
-                key = base64.urlsafe_b64encode(
-                    hashlib.sha256(settings.SECRET_KEY.encode('utf-8')).digest()
-                )
-                f = Fernet(key)
-                encrypted = f.encrypt(value.encode())
-                return 'enc_' + encrypted.decode()
-            except Exception:
-                return value
+            key = base64.urlsafe_b64encode(
+                hashlib.sha256(settings.SECRET_KEY.encode('utf-8')).digest()
+            )
+            f = Fernet(key)
+            encrypted = f.encrypt(value.encode())
+            return 'enc_' + encrypted.decode()
         return value
 
     def to_python(self, value):
-        """读取时解密"""
+        """读取时解密；解密失败记 warning 并返回空字符串，兼容历史明文直接返回原值。"""
+        import logging as _logging
+        _logger = _logging.getLogger(__name__)
         if value and value.startswith('enc_'):
             try:
                 from django.conf import settings
@@ -47,8 +46,9 @@ class EncryptedAPIKeyField(models.CharField):
                 f = Fernet(key)
                 decrypted = f.decrypt(value[4:].encode())
                 return decrypted.decode()
-            except Exception:
-                return value
+            except Exception as e:
+                _logger.warning(f"EncryptedAPIKeyField 解密失败，返回空字符串: {e}")
+                return ''
         return value
 
     def from_db_value(self, value, expression, connection):

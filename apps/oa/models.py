@@ -599,6 +599,14 @@ class ApprovalRequest(SoftDeleteModel):
         null=True, blank=True, verbose_name='完成时间')
 
     attachments = models.TextField(blank=True, verbose_name='附件列表')
+    unified_approval = models.OneToOneField(
+        'approval.Approval',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='oa_request',
+        verbose_name='统一审批关联',
+    )
 
     class Meta:
         db_table = 'oa_approval_request'

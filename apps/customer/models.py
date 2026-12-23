@@ -378,6 +378,11 @@ class Customer(models.Model):
         """检查客户是否已删除"""
         return self.delete_time > 0
 
+    @classmethod
+    def active(cls):
+        """返回未软删除的客户 QuerySet。"""
+        return cls.objects.filter(delete_time=0)
+
     @property
     def primary_contact(self):
         """获取主要联系人"""
@@ -418,25 +423,25 @@ class Customer(models.Model):
     def get_belong_time_display(self):
         """获取获取时间的显示格式"""
         if self.belong_time and self.belong_time > 0:
-            from datetime import datetime
+            from datetime import datetime, timezone
             return datetime.fromtimestamp(
-                self.belong_time).strftime('%Y-%m-%d %H:%M:%S')
+                self.belong_time, tz=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M:%S')
         return ''
 
     def get_follow_time_display(self):
         """获取最新跟进时间的显示格式"""
         if self.follow_time and self.follow_time > 0:
-            from datetime import datetime
+            from datetime import datetime, timezone
             return datetime.fromtimestamp(
-                self.follow_time).strftime('%Y-%m-%d %H:%M:%S')
+                self.follow_time, tz=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M:%S')
         return ''
 
     def get_next_time_display(self):
         """获取下次跟进时间的显示格式"""
         if self.next_time and self.next_time > 0:
-            from datetime import datetime
+            from datetime import datetime, timezone
             return datetime.fromtimestamp(
-                self.next_time).strftime('%Y-%m-%d %H:%M:%S')
+                self.next_time, tz=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M:%S')
         return ''
 
 
@@ -789,6 +794,16 @@ class CustomerOrder(models.Model):
                 channel not in ('email', 'sms') for channel in channels):
             raise ValidationError({'reminder_channels': '客户提醒方式无效'})
 
+    @classmethod
+    def active(cls):
+        """返回未软删除的订单 QuerySet。"""
+        return cls.objects.filter(delete_time=0)
+
+    @property
+    def inventory_order(self):
+        """只读便捷属性：返回关联的库存销售订单（若有）。"""
+        return self.inventory_orders.first()
+
 
 class CustomerOrderReminder(models.Model):
     """订单到期提醒的幂等投递记录。"""
@@ -1012,6 +1027,14 @@ class CustomerInvoice(models.Model):
     delete_time = models.PositiveBigIntegerField(
         default=0, verbose_name='删除时间')
     auto_generated = models.BooleanField(default=False, verbose_name='是否自动生成')
+    finance_invoice = models.ForeignKey(
+        'finance.Invoice',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='crm_invoices',
+        verbose_name='财务发票关联',
+    )
 
     class Meta:
         db_table = 'mimu_customer_invoice'

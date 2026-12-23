@@ -85,18 +85,27 @@ def main():
     load_env_file()
     configure_runserver_addrport()
     run_startup_migrations()
-    try:
-        from dtcall.startup_tasks import start_project_risk_scheduler_subprocess
-
-        start_project_risk_scheduler_subprocess(context='runserver')
-    except Exception as exc:
-        print(f'Auto-start project risk refresh scheduler skipped: {exc}')
-    try:
-        from dtcall.startup_tasks import start_acquisition_worker_subprocess
-
-        start_acquisition_worker_subprocess(context='runserver')
-    except Exception as exc:
-        print(f'Auto-start acquisition worker skipped: {exc}')
+    # Legacy detached workers: gated on AUTO_START_LEGACY_WORKERS=1 (default off).
+    # When disabled (default), Celery beat periodic tasks handle these workloads.
+    _legacy_enabled = os.environ.get('AUTO_START_LEGACY_WORKERS', '').strip().lower() in (
+        '1', 'true', 'yes', 'on'
+    )
+    if _legacy_enabled:
+        try:
+            from dtcall.startup_tasks import start_project_risk_scheduler_subprocess
+            start_project_risk_scheduler_subprocess(context='runserver')
+        except Exception as exc:
+            print(f'Auto-start project risk refresh scheduler skipped: {exc}')
+        try:
+            from dtcall.startup_tasks import start_acquisition_worker_subprocess
+            start_acquisition_worker_subprocess(context='runserver')
+        except Exception as exc:
+            print(f'Auto-start acquisition worker skipped: {exc}')
+        try:
+            from dtcall.startup_tasks import start_knowledge_worker_subprocess
+            start_knowledge_worker_subprocess(context='runserver')
+        except Exception as exc:
+            print(f'Auto-start knowledge index worker skipped: {exc}')
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'dtcall.settings')
     try:
         from django.core.management import execute_from_command_line

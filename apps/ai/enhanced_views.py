@@ -12,7 +12,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from asgiref.sync import async_to_sync
 from django.http import JsonResponse
 
-from apps.ai.models import AIWorkflow
+from apps.ai.models import AIWorkflow, AIModelConfig
 from apps.ai.services.enhanced_workflow_engine import (
     workflow_engine, ExecutionMode
 )
@@ -24,7 +24,6 @@ from apps.ai.services.workflow_permission_security import (
     api_key_service,
     content_security_service,
     audit_log_service)
-from apps.ai.services.enhanced_model_service import model_service
 
 logger = logging.getLogger(__name__)
 
@@ -625,7 +624,22 @@ class ModelListView(View):
     def get(self, request):
         """获取可用模型列表"""
         try:
-            models = model_service.get_available_models()
+            configs = AIModelConfig.objects.filter(is_active=True)
+            models = []
+            for cfg in configs:
+                entry = {
+                    'id': cfg.id,
+                    'name': cfg.name,
+                    'provider': cfg.provider,
+                    'capabilities': ['chat'] + (['embedding'] if cfg.embedding_model else []),
+                    'max_tokens': 4096,
+                    'context_window': 128000,
+                    'pricing': {},
+                    'is_available': cfg.is_active,
+                    'model_names': cfg.model_names or [],
+                    'embedding_model': cfg.embedding_model or '',
+                }
+                models.append(entry)
 
             return JsonResponse({
                 'status': 'success',
