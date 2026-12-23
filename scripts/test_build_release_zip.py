@@ -118,6 +118,47 @@ class PythonReleaseFileSelectionTests(unittest.TestCase):
         self.assertNotIn('kill -HUP', script)
         self.assertNotIn('docker compose', script)
 
+    def test_generated_baota_update_script_bootstraps_pip_and_prefers_binary_wheels(self):
+        script = shell_scripts()['baota_update.sh']
+
+        # dependency install must run before source replacement
+        self.assertLess(script.index('-m pip install'), script.index('rsync -a "${ownership[@]}"'))
+        # bootstrap upgrade of pip/setuptools/wheel goes through the same aliyun mirror
+        bootstrap = '--index-url https://mirrors.aliyun.com/pypi/simple/ --upgrade pip setuptools wheel'
+        self.assertIn(bootstrap, script)
+        self.assertLess(script.index(bootstrap), script.index('--prefer-binary'))
+        # wheel-only installs avoid sdist builds on hosts without a compiler toolchain
+        self.assertIn('--prefer-binary', script)
+        # a failing install is retried once and its pip log path is surfaced to the operator
+        self.assertEqual(script.count('--prefer-binary'), 2)
+        self.assertIn('pip_log=', script)
+        self.assertIn('see $pip_log', script)
+
+    def test_release_zip_requirements_come_from_the_repository_pin_file(self):
+        """The online update package must carry repo requirements.txt, never build-time pins."""
+        from scripts.build_release_zip import EXCLUDED_RELEASE_FILES
+
+        root = Path(__file__).parents[1]
+        requirements = root / 'requirements.txt'
+        self.assertTrue(requirements.is_file())
+        self.assertNotIn('requirements.txt', {Path(item).name for item in EXCLUDED_RELEASE_FILES})
+        self.assertIn('requirements-release.txt', EXCLUDED_RELEASE_FILES)
+        self.assertTrue(is_python_release_file('requirements.txt'))
+        self.assertFalse(is_python_release_file('requirements-release.txt'))
+        # every runtime pin must be an exact version so pip cannot resolve drifting releases
+        for line in requirements.read_text(encoding='utf-8').splitlines():
+            entry = line.split('#', 1)[0].strip()
+            if entry:
+                self.assertIn('==', entry, f'非精确 pin：{entry}')
+        # the build toolchain file only carries packaging-time pins
+        release_pins = [
+            line.split('#', 1)[0].strip()
+            for line in (root / 'requirements-release.txt').read_text(encoding='utf-8').splitlines()
+        ]
+        self.assertTrue(release_pins)
+        self.assertTrue(all(name.rpartition('==')[0].lower() in {'cython', 'setuptools', 'pip', 'wheel'}
+                            for name in release_pins))
+
     def test_generated_baota_update_script_targets_the_current_dtcall_project(self):
         script = shell_scripts()['baota_update.sh']
 

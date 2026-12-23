@@ -2,31 +2,118 @@ import json
 import tempfile
 import os
 import sqlite3
+import subprocess
 import sys
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
 
 class BaotaUpdateTests(SimpleTestCase):
     def test_dependency_installer_uses_project_python_and_domestic_https_index(self):
-        from apps.system.baota_update import install_baota_requirements
+        from apps.system import baota_update
 
-        with patch('apps.system.baota_update.subprocess.run') as run:
-            install_baota_requirements(Path('/stage/requirements.txt'))
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(baota_update, 'BASE_DIR', Path(directory)), \
+                 patch('apps.system.baota_update.subprocess.run') as run:
+                run.return_value = Mock(returncode=0, stdout='', stderr='')
+                baota_update.install_baota_requirements(Path('/stage/requirements.txt'))
 
-        args, kwargs = run.call_args
+        # bootstrap call is first; install call is second
+        self.assertGreaterEqual(run.call_count, 2)
+        # check bootstrap call uses aliyun index-url and upgrades pip/setuptools/wheel
+        bootstrap_args = run.call_args_list[0][0][0]
+        self.assertEqual(bootstrap_args[:3], [sys.executable, '-m', 'pip'])
+        bootstrap_index = bootstrap_args[bootstrap_args.index('--index-url') + 1]
+        self.assertTrue(bootstrap_index.startswith('https://'))
+        self.assertIn('aliyun.com', bootstrap_index)
+        self.assertIn('--upgrade', bootstrap_args)
+        self.assertIn('pip', bootstrap_args)
+        self.assertIn('setuptools', bootstrap_args)
+        self.assertIn('wheel', bootstrap_args)
+        # check main install call
+        args, kwargs = run.call_args_list[1]
         self.assertEqual(args[0][:3], [sys.executable, '-m', 'pip'])
         self.assertIn('--no-input', args[0])
         index = args[0][args[0].index('--index-url') + 1]
         self.assertTrue(index.startswith('https://'))
         self.assertIn('aliyun.com', index)
+        self.assertIn('--prefer-binary', args[0])
         self.assertEqual(args[0][-2:], ['-r', str(Path('/stage/requirements.txt'))])
         self.assertTrue(kwargs['check'])
         self.assertGreaterEqual(kwargs['timeout'], 600)
+
+    def test_dependency_installer_retries_on_first_failure_and_succeeds(self):
+        """bootstrap + main-install-fail + retry-success = 3 subprocess.run calls."""
+        from apps.system import baota_update
+
+        call_number = []
+
+        def run_side_effect(command, **kwargs):
+            call_number.append(command)
+            # second call is the first main install – make it fail
+            if len(call_number) == 2:
+                exc = subprocess.CalledProcessError(1, command, stderr='No matching distribution found for oss2==2.18.5')
+                exc.stdout = ''
+                exc.stderr = 'No matching distribution found for oss2==2.18.5'
+                raise exc
+            return Mock(returncode=0, stdout='', stderr='')
+
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.object(baota_update, 'BASE_DIR', Path(directory)), \
+                 patch('apps.system.baota_update.subprocess.run', side_effect=run_side_effect):
+                # should NOT raise – retry (3rd call) succeeds
+                baota_update.install_baota_requirements(Path('/stage/requirements.txt'))
+
+        self.assertEqual(len(call_number), 3)
+        # call order: bootstrap, main-install, retry-install
+        self.assertIn('--upgrade', call_number[0])
+        self.assertIn('--prefer-binary', call_number[1])
+        self.assertIn('--prefer-binary', call_number[2])
+        self.assertEqual(call_number[1][-2:], ['-r', str(Path('/stage/requirements.txt'))])
+        self.assertEqual(call_number[2][-2:], ['-r', str(Path('/stage/requirements.txt'))])
+
+    def test_dependency_installer_raises_with_log_path_and_stderr_on_total_failure(self):
+        """Both main-install and retry fail: ValueError must include log path and stderr tail."""
+        from apps.system import baota_update
+
+        call_number = []
+        stderr_text = 'No matching distribution found for oss2==2.18.5'
+
+        def run_side_effect(command, **kwargs):
+            call_number.append(command)
+            if len(call_number) >= 2:
+                exc = subprocess.CalledProcessError(1, command)
+                exc.stdout = ''
+                exc.stderr = stderr_text
+                raise exc
+            return Mock(returncode=0, stdout='', stderr='')
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            with patch.object(baota_update, 'BASE_DIR', base), \
+                 patch('apps.system.baota_update.subprocess.run', side_effect=run_side_effect):
+                with self.assertRaises(ValueError) as ctx:
+                    baota_update.install_baota_requirements(Path('/stage/requirements.txt'))
+
+                message = str(ctx.exception)
+                # message must contain a pip log file path and the stderr tail
+                self.assertIn('pip-', message)
+                self.assertIn('.log', message)
+                self.assertIn(stderr_text[:40], message)
+                # message must preserve the semantic note about partial venv changes
+                self.assertIn('源码尚未替换', message)
+                self.assertIn('虚拟环境可能已部分变更', message)
+                # pip log file must exist under the project runtime directory and hold stderr
+                log_files = list((base / 'runtime' / 'updater' / 'baota').glob('pip-*.log'))
+                self.assertTrue(log_files, 'pip 日志文件应写入 runtime/updater/baota/')
+                self.assertIn(stderr_text, log_files[0].read_text(encoding='utf-8'))
+                # three run calls: bootstrap + main install + retry
+                self.assertEqual(len(call_number), 3)
+
 
     def test_online_update_installs_changed_dependencies_after_backup_before_source(self):
         from apps.system import baota_update

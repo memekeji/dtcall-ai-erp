@@ -132,17 +132,67 @@ def check_baota_target(pid_file, host, port):
     return pid, current
 
 
+def baota_pip_log_path():
+    directory = BASE_DIR / 'runtime' / 'updater' / 'baota'
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f'pip-{time.strftime("%Y%m%d_%H%M%S")}.log'
+
+
+def baota_pip_bootstrap_command():
+    return [
+        sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+        '--index-url', BAOTA_PIP_INDEX_URL, '--upgrade', 'pip', 'setuptools', 'wheel',
+    ]
+
+
+def baota_pip_install_command(requirements_file):
+    return [
+        sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
+        '--index-url', BAOTA_PIP_INDEX_URL, '--timeout', '30', '--retries', '3',
+        '--prefer-binary', '-r', str(requirements_file),
+    ]
+
+
 def install_baota_requirements(requirements_file):
+    log_path = baota_pip_log_path()
+
+    def execute(command):
+        try:
+            result = subprocess.run(command, cwd=BASE_DIR, check=True, timeout=2400,
+                                    capture_output=True, text=True)
+        except subprocess.CalledProcessError as exc:
+            with log_path.open('a', encoding='utf-8') as handle:
+                handle.write(f'$ {" ".join(command)}\n{(exc.stdout or "")}\n{(exc.stderr or "")}\n\n')
+            raise
+        with log_path.open('a', encoding='utf-8') as handle:
+            handle.write(f'$ {" ".join(command)}\n{(result.stdout or "")}\n{(result.stderr or "")}\n\n')
+        return result
+
+    def tail_of(exc):
+        return (exc.stderr or exc.stdout or '').strip()[-600:]
+
     try:
-        subprocess.run([
-            sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input',
-            '--index-url', BAOTA_PIP_INDEX_URL, '--timeout', '30', '--retries', '3',
-            '-r', str(requirements_file),
-        ], cwd=BASE_DIR, check=True, timeout=1800)
+        try:
+            execute(baota_pip_bootstrap_command())
+        except subprocess.CalledProcessError as exc:
+            # Baota hosts often ship stale pip/setuptools that cannot build modern metadata.
+            # A failed bootstrap is not fatal: the main install still gets a chance.
+            logger.warning('pip/setuptools/wheel 引导升级失败，继续尝试主安装：%s', tail_of(exc))
+        try:
+            execute(baota_pip_install_command(requirements_file))
+        except subprocess.CalledProcessError as first:
+            logger.warning('依赖主安装失败（pip 退出码 %s），引导升级后自愈重试一次', first.returncode)
+            try:
+                execute(baota_pip_install_command(requirements_file))
+            except subprocess.CalledProcessError as final:
+                raise ValueError(
+                    f'Python 依赖安装失败（pip 退出码 {final.returncode}），源码尚未替换，'
+                    f'但虚拟环境可能已部分变更；pip 日志：{log_path}；pip 输出尾部：{tail_of(final)}'
+                ) from final
     except subprocess.TimeoutExpired as exc:
-        raise ValueError('Python 依赖安装超时，源码尚未替换，但虚拟环境可能已部分变更；请检查宝塔执行器日志') from exc
-    except subprocess.CalledProcessError as exc:
-        raise ValueError(f'Python 依赖安装失败（pip 退出码 {exc.returncode}），源码尚未替换，但虚拟环境可能已部分变更；请检查宝塔执行器日志') from exc
+        raise ValueError(
+            f'Python 依赖安装超时，源码尚未替换，但虚拟环境可能已部分变更；pip 日志：{log_path}；请检查宝塔执行器日志'
+        ) from exc
 
 
 def apply_baota_update(version, pid_file, host, port):

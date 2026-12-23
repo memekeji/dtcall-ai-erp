@@ -252,9 +252,18 @@ else
 fi
 
 # Install required runtimes before replacing the running application's source.
+pip_log="${project_root}/runtime/updater/baota/pip-$(date +%Y%m%d_%H%M%S).log"
+mkdir -p "$(dirname "$pip_log")"
 "$python_bin" -m pip install --disable-pip-version-check --no-input \\
-    --index-url https://mirrors.aliyun.com/pypi/simple/ --timeout 30 --retries 3 \\
-    -r "$staging_dir/requirements.txt"
+    --index-url https://mirrors.aliyun.com/pypi/simple/ --upgrade pip setuptools wheel \\
+    >>"$pip_log" 2>&1 || echo "pip bootstrap upgrade failed; continuing" >>"$pip_log"
+"$python_bin" -m pip install --disable-pip-version-check --no-input \\
+    --index-url https://mirrors.aliyun.com/pypi/simple/ --timeout 30 --retries 3 --prefer-binary \\
+    -r "$staging_dir/requirements.txt" >>"$pip_log" 2>&1 || \\
+    "$python_bin" -m pip install --disable-pip-version-check --no-input \\
+        --index-url https://mirrors.aliyun.com/pypi/simple/ --timeout 30 --retries 3 --prefer-binary \\
+        -r "$staging_dir/requirements.txt" >>"$pip_log" 2>&1 || \\
+    fail "Python dependency install failed; see $pip_log"
 if ! command -v ffmpeg >/dev/null 2>&1; then
     command -v apt-get >/dev/null 2>&1 || fail "ffmpeg is required for offline speech recognition"
     apt-get update && apt-get install -y ffmpeg
