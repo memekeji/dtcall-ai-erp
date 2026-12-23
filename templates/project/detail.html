@@ -865,7 +865,7 @@
         }
 
         function addTask() {
-            var url = '/adm/task/add/?project_id={{ project.id }}';
+            var url = '/task/add/?project_id={{ project.id }}';
             parent.layer.open({
                 type: 2,
                 title: '新增任务',
@@ -901,7 +901,7 @@
         }
 
         function editTask(taskId) {
-            var url = '/adm/task/edit/' + taskId + '/';
+            var url = '/task/edit/' + taskId + '/';
             parent.layer.open({
                 type: 2,
                 title: '编辑任务',
@@ -2020,7 +2020,7 @@
         }
 
         function viewTaskDetail(taskId) {
-            var url = '/adm/task/detail/' + taskId + '/';
+            var url = '/task/detail/' + taskId + '/';
             parent.layer.open({
                 type: 2,
                 title: '任务详情',

@@ -1,3 +1,6 @@
+# DEPRECATED: schema 已通过迁移 department.0003_department_normalized_name_unique 覆盖，
+# 此文件保留仅作参考，运行时自动修复调用已从 schema_startup.repair_known_mysql_drift 移除。
+# 管理命令 repair_department_schema 保留作手动紧急恢复工具，正常部署无需使用。
 """Targeted, idempotent repair for the department name normalization schema."""
 
 from __future__ import annotations

@@ -75,7 +75,7 @@ class DigitalHumanTTSAPIViewTests(SimpleTestCase):
 
 
     def test_rejects_unknown_voice_style_and_empty_audio(self):
-        with patch('apps.ai.views.LocalTTSService.synthesize_wav', return_value=b'') as synthesize:
+        with patch('apps.ai.views.chat.LocalTTSService.synthesize_wav', return_value=b'') as synthesize:
             self.assertEqual(self.post({'text': '测试', 'voice_style': 'unknown'}).status_code, 400)
             synthesize.assert_not_called()
             self.assertEqual(self.post({'text': '测试'}).status_code, 503)
@@ -1948,7 +1948,7 @@ class AIChatHistorySerializationTests(SimpleTestCase):
         )
         operation = SimpleNamespace(id=301, confirmation_token='token-301')
 
-        with patch('apps.ai.views.AIOperation.objects.filter') as operation_filter:
+        with patch('apps.ai.views.chat.AIOperation.objects.filter') as operation_filter:
             operation_filter.return_value.order_by.return_value.first.return_value = operation
             data = view._serialize_message(message)
 
@@ -13329,7 +13329,7 @@ class AIModelConfigValidateViewTests(SimpleTestCase):
         )
 
         with patch.object(AIModelConfigValidateView, 'get_object', return_value=model_config), \
-                patch('apps.ai.views.AIClient', side_effect=AIClientError(
+                patch('apps.ai.views.model_config.AIClient', side_effect=AIClientError(
                     'AI模型调用失败，请检查模型配置后重试',
                     error_code='http_error',
                     status_code=503,

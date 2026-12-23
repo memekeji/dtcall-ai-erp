@@ -277,6 +277,23 @@ class GenericCustomFieldTests(TestCase):
         save_record_values(self.user, Customer, self.owned, {'unit_price': 0})
         self.assertEqual(get_record_values(Customer, self.owned)[1]['total'], '')
 
+    def test_formula_expression_uses_native_and_custom_numeric_fields(self):
+        save_definition(self.user, Customer, {'name': '数量', 'key': 'quantity', 'field_type': 'number'})
+        self.owned.ai_score = 3
+        self.owned.save(update_fields=['ai_score'])
+        formula = save_definition(self.user, Customer, {
+            'name': '复杂金额', 'key': 'complex_total', 'field_type': 'formula',
+            'configuration': {'expression': 'ai_score * 2 + abs(quantity - 5) if ai_score > 2 else 0'},
+        })
+        self.assertEqual(formula.configuration['expression'], 'ai_score * 2 + abs(quantity - 5) if ai_score > 2 else 0')
+        save_record_values(self.user, Customer, self.owned, {'renewal_date': '2027-01-15', 'quantity': 3})
+        self.assertEqual(get_record_values(Customer, self.owned)[1]['complex_total'], '8')
+        with self.assertRaises(ValidationError):
+            save_definition(self.user, Customer, {
+                'name': '非法', 'key': 'unsafe_formula', 'field_type': 'formula',
+                'configuration': {'expression': 'quantity.__class__'},
+            })
+
     def test_regular_editor_cannot_change_field_definitions(self):
         from django.test import RequestFactory
         from apps.common.views import custom_field_api

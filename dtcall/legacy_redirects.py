@@ -7,8 +7,21 @@ urls.py 末尾以 urlpatterns += legacy_redirectpatterns 挂回，行为与原�
 背景：这些重定向均为旧路径迁移兼容层，不涉及业务逻辑；集中维护便于后续删除。
 """
 
+from django.http import HttpResponseRedirect
 from django.urls import path, re_path
 from django.views.generic import RedirectView
+
+
+def _task_compat_redirect_308(request, rest=''):
+    """adm/task/* -> /task/*：模板表单直接 POST 到旧路径，须用 308 保留方法与请求体。"""
+    target = '/task/' + (rest or '')
+    query = request.META.get('QUERY_STRING')
+    if query:
+        target += '?' + query
+    resp = HttpResponseRedirect(target)
+    resp.status_code = 308
+    return resp
+
 
 legacy_redirectpatterns = [
     path('adm/', RedirectView.as_view(url='/system/', permanent=True)),
@@ -147,8 +160,7 @@ legacy_redirectpatterns = [
     path('adm/basedata/contract/supplier/', RedirectView.as_view(url='/contract/supplier/', permanent=True)),
     path('adm/basedata/contract/purchase/', RedirectView.as_view(url='/contract/purchaseitem/', permanent=True)),
     path('adm/basedata/contract/purchasecategory/', RedirectView.as_view(url='/contract/purchasecategory/', permanent=True)),
-    path('project/task/', RedirectView.as_view(url='/task/', permanent=True)),
-    path('project/time/', RedirectView.as_view(url='/task/workhour/', permanent=True)),
+    path('project/task/', RedirectView.as_view(url='/task/', permanent=True)),    path('project/time/', RedirectView.as_view(url='/task/workhour/', permanent=True)),
     path('project/ai_risk_prediction/', RedirectView.as_view(url='/project/ai/risk-prediction/', permanent=True)),
     path('project/ai_progress_analysis/', RedirectView.as_view(url='/project/ai/risk-prediction/', permanent=True)),
     path('adm/production/procedure/', RedirectView.as_view(url='/production/procedure/', permanent=False)),
@@ -173,8 +185,8 @@ legacy_redirectpatterns = [
     path('adm/project/', RedirectView.as_view(url='/project/', permanent=True)),
     path('adm/project/datalist/', RedirectView.as_view(url='/project/datalist/', permanent=True)),
     path('adm/project/category/datalist/', RedirectView.as_view(url='/project/category/', permanent=True)),
-    path('adm/project/task/', RedirectView.as_view(url='/project/task/', permanent=True)),
-    path('adm/project/task/datalist/', RedirectView.as_view(url='/project/task/', permanent=True)),
+    path('adm/project/task/', RedirectView.as_view(url='/task/', permanent=True)),
+    path('adm/project/task/datalist/', RedirectView.as_view(url='/task/datalist/', permanent=True)),
     path('adm/project/detail/<int:project_id>/', RedirectView.as_view(url='/project/detail/%(project_id)s/', permanent=True)),
     path('adm/project/edit/<int:project_id>/', RedirectView.as_view(url='/project/edit/%(project_id)s/', permanent=True)),
     path('adm/project/add/', RedirectView.as_view(url='/project/add/', permanent=True, query_string=True)),
@@ -260,8 +272,8 @@ legacy_redirectpatterns = [
     path('basedata/datalist/', RedirectView.as_view(url='/basedata/', permanent=True)),
     path('basedata/detail/', RedirectView.as_view(url='/basedata/', permanent=True)),
     path('project/detail/', RedirectView.as_view(url='/project/', permanent=True)),
-    path('project/task/list/', RedirectView.as_view(url='/project/task/', permanent=True)),
-    path('project/task/detail/', RedirectView.as_view(url='/project/task/', permanent=True)),
+    path('project/task/list/', RedirectView.as_view(url='/task/', permanent=True)),
+    path('project/task/detail/', RedirectView.as_view(url='/task/', permanent=True)),
     path('project/document/list/', RedirectView.as_view(url='/project/document/', permanent=True)),
     path('project/document/detail/', RedirectView.as_view(url='/project/document/', permanent=True)),
     path('production/datalist/', RedirectView.as_view(url='/production/', permanent=True)),
@@ -278,4 +290,10 @@ legacy_redirectpatterns = [
     path('oa/detail/', RedirectView.as_view(url='/oa/', permanent=True)),
     path('oa/approval/detail/', RedirectView.as_view(url='/oa/approval/', permanent=True)),
     path('oa/meeting/detail/', RedirectView.as_view(url='/oa/meeting/', permanent=True)),
+
+    # task 路由收敛后的兼容层：/task/ 为唯一主挂载，
+    # adm/task/*（模板表单 POST，须 308 保留方法）与 project/task/*（菜单 GET，301 即可）全部重定向过去。
+    re_path(r'^adm/task/(?P<rest>.*)$', _task_compat_redirect_308),
+    re_path(r'^project/task/(?P<rest>.*)$',
+            RedirectView.as_view(url='/task/%(rest)s/', permanent=True)),
 ]

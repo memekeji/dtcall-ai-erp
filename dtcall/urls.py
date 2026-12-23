@@ -12,7 +12,6 @@ from django.views.generic import RedirectView
 import apps.user.views.captcha_views
 from apps.user.views import admin_views
 from apps.project import views as project_views
-from apps.task.urls import urlpatterns as task_urlpatterns
 from apps.system.views.database_setup_views import database_setup_view
 from django.conf import settings
 from django.conf.urls.static import static
@@ -35,10 +34,6 @@ urlpatterns = [
     path('home/', include('apps.home.urls', namespace='home')),  # 首页相关
 
     # 业务应用路由
-    # 历史兼容挂载，待 task 路由收敛后移除（adm/task/* 三处重复挂载之一）
-    *[path('adm/task/' + str(route.pattern), route.callback)
-      for route in task_urlpatterns if route.name not in {'ai_task_estimation', 'task_list'}
-      and not route.name.endswith('_adm')],
     path('oa/', include('apps.oa.urls')),  # OA系统
     # path('', include('apps.department.urls')),  # 部门管理 - 已迁移到adm应用
 
@@ -70,10 +65,8 @@ urlpatterns = [
     path('contract/', include('apps.contract.urls', namespace='contract')),
     # 项目管理
     path('project/', include('apps.project.urls', namespace='project')),
-    # 任务管理
-    # 历史兼容挂载，待 task 路由收敛后移除（adm/task/* 三处重复挂载之二、之三）
+    # 任务管理（主挂载；adm/task/* 和 project/task/* 由 legacy_redirects 308/301 重定向至此）
     path('task/', include('apps.task.urls', namespace='task')),
-    path('project/task/', include('apps.task.urls', namespace='project_task')),
 
     # 审批流程模块
     path('approval/', include('apps.approval.urls', namespace='approval')),

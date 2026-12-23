@@ -1104,7 +1104,7 @@ system_menus = {
     1227: {
         "id": 1227,
         "title": "任务列表",
-        "src": "/project/task/",
+        "src": "/task/",
         "pid_id": 1224,
         "sort": 104,
         "status": 1

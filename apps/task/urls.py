@@ -45,36 +45,11 @@ urlpatterns = [
         views.WorkHourDeleteView.as_view(),
         name='workhour_delete'),
 
-    # adm前缀路由（兼容旧菜单）
-    path(
-        'adm/workhour/',
-        views.WorkHourListView.as_view(),
-        name='workhour_list_adm'),
-    path('adm/workhour/datalist/',
-         views.WorkHourListView.as_view(),
-         name='workhour_datalist_adm'),
-    path(
-        'adm/workhour/add/',
-        views.WorkHourAddView.as_view(),
-        name='workhour_add_adm'),
-    path(
-        'adm/workhour/edit/<int:workhour_id>/',
-        views.WorkHourEditView.as_view(),
-        name='workhour_edit_adm'),
-    path(
-        'adm/workhour/delete/<int:workhour_id>/',
-        views.WorkHourDeleteView.as_view(),
-        name='workhour_delete_adm'),
-
     # 工时统计路由
     path(
         'workhour/stats/',
         views.WorkHourStatsView.as_view(),
         name='workhour_stats'),
-    path(
-        'adm/workhour/stats/',
-        views.WorkHourStatsView.as_view(),
-        name='workhour_stats_adm'),
 ]
 
 _permissions = {

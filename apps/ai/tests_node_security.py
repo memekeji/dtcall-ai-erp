@@ -106,27 +106,27 @@ class WorkflowNodeSecurityTests(SimpleTestCase):
 
     def test_workflow_http_helper_rejects_private_dns_results(self):
         from apps.ai.processors.safe_http import request_public_url
-        from apps.spider.connectors.base import SourceAccessRestricted
 
         private_record = (socket.AF_INET, socket.SOCK_STREAM, 0, '', ('127.0.0.1', 0))
-        with patch('apps.spider.connectors.http.socket.getaddrinfo', return_value=[private_record]):
-            with self.assertRaises(SourceAccessRestricted):
+        with patch('apps.ai.processors.safe_http.socket.getaddrinfo', return_value=[private_record]):
+            with self.assertRaises(ValueError) as ctx:
                 request_public_url('GET', 'https://example.com/internal')
+        self.assertIn('SSRF', str(ctx.exception))
 
     def test_workflow_and_data_input_http_nodes_use_safe_url_validation(self):
         from apps.ai.processors.complete_node_processors import HttpRequestProcessor
         from apps.ai.processors.data_processor import DataInputProcessor
-        from apps.spider.connectors.base import SourceAccessRestricted
 
         private_record = (socket.AF_INET, socket.SOCK_STREAM, 0, '', ('10.0.0.8', 0))
-        with patch('apps.spider.connectors.http.socket.getaddrinfo', return_value=[private_record]):
+        with patch('apps.ai.processors.safe_http.socket.getaddrinfo', return_value=[private_record]):
             request_result = asyncio.run(HttpRequestProcessor('http_request').execute_async(
                 {'url': 'https://example.com/internal', 'method': 'GET'}, {}))
             self.assertEqual(request_result['status'], 'failed')
-            with self.assertRaises(SourceAccessRestricted):
+            with self.assertRaises(ValueError) as ctx:
                 DataInputProcessor('data_input')._read_api_data({
                     'api_config': {'api_url': 'https://example.com/internal', 'method': 'GET'},
                 })
+        self.assertIn('SSRF', str(ctx.exception))
 
     def test_workflow_http_helper_preserves_status_and_elapsed_without_redirects(self):
         from apps.ai.processors.safe_http import request_public_url

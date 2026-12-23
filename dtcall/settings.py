@@ -121,8 +121,23 @@ def _ensure_secret_key(env_path=None):
             import fcntl
         except ImportError:
             fcntl = None
+        # Windows 回退：用 msvcrt 对锁文件首字节加排他锁，降低跨进程竞态
+        _msvcrt_locked = False
         if fcntl:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        else:
+            try:
+                import msvcrt as _msvcrt
+                # 确保文件至少有 1 字节以便 locking 有效
+                lock_file.seek(0, 2)
+                if lock_file.tell() == 0:
+                    lock_file.write('\0')
+                    lock_file.flush()
+                lock_file.seek(0)
+                _msvcrt.locking(lock_file.fileno(), _msvcrt.LK_LOCK, 1)
+                _msvcrt_locked = True
+            except Exception:
+                pass  # 加锁失败时降级：已有原子 os.replace 缩小竞态窗口
         try:
             existing = env_path.read_text(encoding='utf-8') if env_path.exists() else ''
             for line in existing.splitlines():
@@ -161,6 +176,13 @@ def _ensure_secret_key(env_path=None):
         finally:
             if fcntl:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            elif _msvcrt_locked:
+                try:
+                    import msvcrt as _msvcrt
+                    lock_file.seek(0)
+                    _msvcrt.locking(lock_file.fileno(), _msvcrt.LK_UNLCK, 1)
+                except Exception:
+                    pass
 
 
 # Quick-start development settings - unsuitable for production

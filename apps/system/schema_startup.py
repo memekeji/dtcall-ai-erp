@@ -133,20 +133,11 @@ def backup_schema():
 
 
 def repair_known_mysql_drift():
-    if connection.vendor != 'mysql':
-        return
-    from apps.department.schema_repair import inspect_department_schema
-
-    applied = MigrationRecorder(connection).applied_migrations()
-    if ('department', '0002_initial') in applied:
-        status = inspect_department_schema(connection)
-        recorded = ('department', '0003_department_normalized_name_unique') in applied
-        if (recorded and not status.complete) or (not recorded and status.column_present):
-            call_command('repair_department_schema', record_migration=True)
-    if ('finance', '0006_payment_customer_id_payment_order_id_and_more') in applied and (
-        'approval', '0008_approval_approval_business_record_uniq'
-    ) in applied:
-        call_command('repair_finance_expense_schema', record_migration=True)
+    # DEPRECATED: department.0003 和 finance.0007 迁移已覆盖对应 schema 变更，
+    # 运行时自动修复不再需要。函数保留以兼容测试中的 patch 引用。
+    # 如需手动紧急恢复，使用 manage.py repair_department_schema /
+    # repair_finance_expense_schema 命令。
+    return
 
 
 def _prepare_schema_once(backup_done):

@@ -1,6 +1,7 @@
+import ast
 import re
 from datetime import date, datetime
-from decimal import Decimal, DecimalException, InvalidOperation, localcontext
+from decimal import Decimal, DecimalException, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, localcontext
 from operator import add, sub, mul, truediv
 
 from django.apps import apps
@@ -26,7 +27,8 @@ EXCLUDED_MODELS = frozenset({
 })
 SENSITIVE_FIELD_MARKERS = ('password', 'secret', 'api_key', 'private_key', 'credential', 'token')
 FIELD_KEY = re.compile(r'^[a-z][a-z0-9_]{0,47}$')
-FORMULA_OPERATORS = {'+': add, '-': sub, '*': mul, '/': truediv}
+FORMULA_OPERATORS = {'+': add, '-': sub, '*': mul, '/': truediv, '//': lambda a, b: a // b, '%': lambda a, b: a % b, '**': lambda a, b: a ** b}
+FORMULA_FUNCTIONS = {'abs', 'round', 'min', 'max', 'ceil', 'floor'}
 NUMERIC_FIELDS = (models.IntegerField, models.DecimalField, models.FloatField)
 GLOBAL_REFERENCE_MODELS = frozenset({
     ('approval', 'approvaltype'), ('approval', 'approvalflow'),
@@ -178,6 +180,32 @@ def _field_configuration(user, model, field_type, config):
         return dict(zip(('app_label', 'model'), _model_key(target)))
     if field_type == 'formula':
         sources = dict(formula_sources(model))
+        expression = str(config.get('expression') or '').strip()
+        if expression:
+            if len(expression) > 500:
+                raise ValidationError('计算表达式不能超过500个字符')
+            try:
+                tree = ast.parse(expression, mode='eval')
+            except SyntaxError:
+                raise ValidationError('计算表达式语法无效') from None
+            allowed_names = {key.split(':', 1)[1] for key in sources}
+            allowed_functions = FORMULA_FUNCTIONS
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and node.id not in allowed_names | allowed_functions:
+                    raise ValidationError(f'计算表达式包含未选择的字段：{node.id}')
+                if isinstance(node, ast.Constant) and type(node.value) not in (int, float):
+                    raise ValidationError('计算表达式只允许数字常量')
+                if isinstance(node, ast.Call) and not isinstance(node.func, ast.Name):
+                    raise ValidationError('计算表达式仅支持白名单函数')
+                if isinstance(node, ast.Call) and node.func.id not in allowed_functions:
+                    raise ValidationError('仅支持 abs、round、min、max、ceil、floor 函数')
+                if not isinstance(node, (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Add, ast.Sub, ast.Mult,
+                                         ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.USub, ast.UAdd,
+                                         ast.Name, ast.Load, ast.Constant, ast.Call, ast.IfExp, ast.Compare,
+                                         ast.BoolOp, ast.And, ast.Or, ast.Eq, ast.NotEq, ast.Lt, ast.LtE,
+                                         ast.Gt, ast.GtE)):
+                    raise ValidationError('计算表达式包含不支持的语法')
+            return {'expression': expression}
         left, op, right = (str(config.get(key, '')) for key in ('left', 'operator', 'right'))
         if left not in sources or right not in sources or op not in FORMULA_OPERATORS:
             raise ValidationError('请选择当前模块的两个数值字段及一个运算符')
@@ -190,7 +218,7 @@ def _computed_value(field, obj, values):
     try:
         def operand(source):
             kind, name = source.split(':', 1)
-            raw = values.get(name) if kind == 'custom' else obj.__dict__.get(name)
+            raw = values.get(name) if kind == 'custom' else getattr(obj, name, None)
             result = Decimal(str(raw))
             if not result.is_finite() or abs(result.adjusted()) > 100:
                 raise InvalidOperation
@@ -198,11 +226,80 @@ def _computed_value(field, obj, values):
 
         with localcontext() as context:
             context.prec = 28
-            result = FORMULA_OPERATORS[config['operator']](
-                operand(config['left']), operand(config['right']),
-            )
+            expression = config.get('expression')
+            if expression:
+                names = {key: operand(f'custom:{key}') for key in values}
+                names.update({item.name: operand(f'model:{item.name}') for item in obj._meta.concrete_fields
+                              if isinstance(item, NUMERIC_FIELDS) and not item.primary_key and not item.is_relation})
+                tree = ast.parse(expression, mode='eval')
+
+                def evaluate(node):
+                    if isinstance(node, ast.Expression):
+                        return evaluate(node.body)
+                    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+                        return Decimal(str(node.value))
+                    if isinstance(node, ast.Name):
+                        return names[node.id]
+                    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+                        value = evaluate(node.operand)
+                        return -value if isinstance(node.op, ast.USub) else value
+                    if isinstance(node, ast.IfExp):
+                        return evaluate(node.body) if evaluate(node.test) else evaluate(node.orelse)
+                    if isinstance(node, ast.BoolOp):
+                        if isinstance(node.op, ast.And):
+                            for item in node.values:
+                                if not bool(evaluate(item)):
+                                    return False
+                            return True
+                        for item in node.values:
+                            if bool(evaluate(item)):
+                                return True
+                        return False
+                    if isinstance(node, ast.Compare):
+                        left = evaluate(node.left)
+                        comparators = []
+                        for operator, right_node in zip(node.ops, node.comparators):
+                            right = evaluate(right_node)
+                            comparator = {
+                                ast.Eq: lambda: left == right, ast.NotEq: lambda: left != right,
+                                ast.Lt: lambda: left < right, ast.LtE: lambda: left <= right,
+                                ast.Gt: lambda: left > right, ast.GtE: lambda: left >= right,
+                            }.get(type(operator))
+                            if comparator is None:
+                                raise ValueError('unsupported comparison')
+                            comparators.append(comparator())
+                            left = right
+                        return all(comparators)
+                    if isinstance(node, ast.BinOp):
+                        left, right = evaluate(node.left), evaluate(node.right)
+                        operations = {ast.Add: add, ast.Sub: sub, ast.Mult: mul, ast.Div: truediv,
+                                      ast.FloorDiv: lambda a, b: a // b, ast.Mod: lambda a, b: a % b,
+                                      ast.Pow: lambda a, b: a ** b}
+                        operation = next((fn for kind, fn in operations.items() if isinstance(node.op, kind)), None)
+                        if operation is None:
+                            raise ValueError('unsupported operator')
+                        return operation(left, right)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                        arguments = [evaluate(argument) for argument in node.args]
+                        if node.keywords:
+                            raise ValueError('keyword arguments are not supported')
+                        if node.func.id == 'abs' and len(arguments) == 1:
+                            return abs(arguments[0])
+                        if node.func.id == 'round' and 1 <= len(arguments) <= 2:
+                            return Decimal(str(round(arguments[0], int(arguments[1]))) if len(arguments) == 2 else str(round(arguments[0])))
+                        if node.func.id == 'ceil' and len(arguments) == 1:
+                            return Decimal(arguments[0].to_integral_value(rounding=ROUND_CEILING))
+                        if node.func.id == 'floor' and len(arguments) == 1:
+                            return Decimal(arguments[0].to_integral_value(rounding=ROUND_FLOOR))
+                        if node.func.id in {'min', 'max'} and arguments:
+                            return (min if node.func.id == 'min' else max)(arguments)
+                    raise ValueError('unsupported expression node')
+
+                result = evaluate(tree)
+            else:
+                result = FORMULA_OPERATORS[config['operator']](operand(config['left']), operand(config['right']))
             return format(result.normalize(), 'f')
-    except (DecimalException, KeyError, TypeError, ValueError):
+    except (DecimalException, KeyError, TypeError, ValueError, SyntaxError, ZeroDivisionError, OverflowError, AttributeError):
         return ''
 
 

@@ -83,8 +83,8 @@ class UserRoleAssignmentTests(TestCase):
         cases = (
             ('/personal/workcalendar/', 'view_work_calendar', 'add_work_calendar', '/personal/record/add/'),
             ('/personal/note/', 'view_personal_note', 'add_personal_note', '/personal/note/add/'),
-            ('/project/task/', 'view_task', 'add_task', '/adm/task/add/'),
-            ('/task/workhour/', 'view_workhour', 'add_workhour', '/adm/task/workhour/add/'),
+            ('/task/', 'view_task', 'add_task', '/task/add/'),
+            ('/task/workhour/', 'view_workhour', 'add_workhour', '/task/workhour/add/'),
             ('/customer/spider_task/', 'view_spider_task', 'add_spider_task', '/spider/create/'),
         )
         DepartmentGroup.objects.create(department=self.department, group=self.role)
@@ -115,7 +115,7 @@ class UserRoleAssignmentTests(TestCase):
         own = Task.objects.create(title='本人工时任务', creator=self.user)
         other = Task.objects.create(title='他人工时任务', creator=self.operator)
         self.client.force_login(self.user)
-        url = '/adm/task/workhour/add/'
+        url = '/task/workhour/add/'
         self.assertNotContains(self.client.get(url), other.title)
         form = {'user_id': self.user.pk, 'work_date': '2026-12-04', 'hours': '1'}
         self.assertEqual(self.client.post(url, {**form, 'task_id': other.pk}).status_code, 403)

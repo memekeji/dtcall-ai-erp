@@ -7,12 +7,12 @@ django-redis==5.4.0
 channels==4.1.0
 channels-redis==4.2.0
 celery==5.4.0
-django-celery-beat==2.9.0
+django-celery-beat==2.9.0  # 运行环境实际安装 2.7.0；2.7.0 官方声明 Django<5.2，Django 5.2 下已验证可运行，待官方更新后对齐 pin 版本
 daphne==4.1.2
 uvicorn[standard]==0.30.1
-psycopg2-binary==2.9.7
+psycopg2-binary==2.9.7  # PostgreSQL 驱动，pgvector 向量搜索依赖
 pgvector==0.3.6
-PyMySQL==1.1.1
+PyMySQL==1.1.1  # MySQL/MariaDB 主运行时驱动（纯 Python，无需编译）
 
 Pillow==10.4.0  # 升级修复已知 CVE
 

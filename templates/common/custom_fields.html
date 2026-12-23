@@ -101,11 +101,15 @@
         <div class="layui-form-item"><label class="layui-form-label">字段标识</label><div class="layui-input-block"><input class="layui-input" name="key" maxlength="48" pattern="[a-z][a-z0-9_]{0,47}" required><div class="layui-form-mid layui-word-aux">小写字母开头；保存后不可更改</div></div></div>
         <div class="layui-form-item"><label class="layui-form-label" for="definitionType">字段类型</label><div class="layui-input-block"><select id="definitionType" class="layui-input" name="field_type" lay-ignore>{% for value, label in field_types %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div></div>
         <div class="layui-form-item" id="optionsGroup" hidden><label class="layui-form-label">选项</label><div class="layui-input-block"><textarea class="layui-textarea" name="options_text" rows="5" placeholder="每行一项，可用“值|显示名称”区分"></textarea></div></div>
-        <div class="layui-form-item" id="relationGroup" hidden><label class="layui-form-label" for="relationModule">关联模块</label><div class="layui-input-block"><select id="relationModule" class="layui-input" name="relation_module" lay-ignore></select></div></div>
+        <div class="layui-form-item" id="relationGroup" hidden><label class="layui-form-label" for="relationModule">关联模块</label><div class="layui-input-block"><select id="relationModule" class="layui-input" name="relation_module" lay-ignore></select><div class="layui-form-mid layui-word-aux">保存的是目标业务记录 ID。目标记录来自原有业务数据，可按名称、编号或 ID 搜索，不依赖自定义字段。</div></div></div>
         <div id="formulaGroup" hidden>
+            <div class="layui-form-item"><label class="layui-form-label" for="formulaExpression">计算表达式</label><div class="layui-input-block"><textarea id="formulaExpression" class="layui-textarea" name="expression" rows="3" placeholder="例如：amount * tax_rate - discount；支持括号、条件表达式和 + - * / // % **"></textarea><div class="layui-form-mid layui-word-aux">可直接使用原有数值字段和自定义数值字段标识；支持 abs、round、min、max、ceil、floor，例如：amount > 1000。</div></div></div>
+            <div class="layui-form-item"><label class="layui-form-label">可用字段</label><div class="layui-input-block" id="formulaSourceHint" style="line-height:1.8;color:#667085"></div></div>
+            <details class="layui-form-item"><summary style="cursor:pointer">兼容旧版二元运算配置</summary>
             <div class="layui-form-item"><label class="layui-form-label" for="formulaLeft">第一个数值</label><div class="layui-input-block"><select id="formulaLeft" class="layui-input" name="left" lay-ignore></select></div></div>
             <div class="layui-form-item"><label class="layui-form-label" for="formulaOperator">运算</label><div class="layui-input-block"><select id="formulaOperator" class="layui-input" name="operator" lay-ignore><option value="+">加</option><option value="-">减</option><option value="*">乘</option><option value="/">除</option></select></div></div>
             <div class="layui-form-item"><label class="layui-form-label" for="formulaRight">第二个数值</label><div class="layui-input-block"><select id="formulaRight" class="layui-input" name="right" lay-ignore></select></div></div>
+            </details>
         </div>
         <div class="layui-form-item"><label class="layui-form-label">排序</label><div class="layui-input-block"><input class="layui-input" name="sort_order" type="number" min="0" max="9999" value="0"></div></div>
         <div class="layui-form-item"><div class="layui-input-block custom-field-flags"><label><input type="checkbox" name="is_required" value="1" lay-ignore>必填</label><label><input type="checkbox" name="is_list_display" value="1" lay-ignore>列表显示</label><label><input type="checkbox" name="is_active" value="1" lay-ignore checked>启用</label></div></div>
@@ -153,7 +157,7 @@ layui.use(['form', 'layer'], function () {
         $('formulaGroup').hidden = type !== 'formula';
         definition.is_required.disabled = type === 'formula';
         definition.relation_module.required = type === 'relation';
-        definition.left.required = definition.right.required = type === 'formula';
+        definition.left.required = definition.right.required = false;
         if (type === 'relation') {
             definition.relation_module.innerHTML = '<option value="">正在加载关联模块…</option>';
             const items = await request(api + '?action=relation_models');
@@ -168,6 +172,8 @@ layui.use(['form', 'layer'], function () {
             if (sequence !== configRequest) return;
             definition.left.innerHTML = definition.right.innerHTML = '<option value="">请选择数值字段</option>' +
                 sources.map(([key, name]) => `<option value="${esc(key)}">${esc(name)}（${esc(key.split(':')[1])}）</option>`).join('');
+            $('formulaSourceHint').innerHTML = sources.map(([key, name]) => `<code>${esc(key.split(':')[1])}</code> ${esc(name)}`).join('　');
+            definition.expression.value = configuration.expression || '';
             definition.left.value = configuration.left || '';
             definition.right.value = configuration.right || '';
             definition.operator.value = configuration.operator || '+';
@@ -362,7 +368,7 @@ layui.use(['form', 'layer'], function () {
         const type = definition.field_type.value;
         const [relationApp, relationModel] = definition.relation_module.value.split('/');
         const configuration = type === 'relation' ? {app_label:relationApp, model:relationModel} :
-            type === 'formula' ? {left:definition.left.value, right:definition.right.value, operator:definition.operator.value} : {};
+            type === 'formula' ? {expression: definition.expression.value.trim(), left:definition.left.value, right:definition.right.value, operator:definition.operator.value} : {};
         const options = type === 'select' ? optionList(formData.get('options_text') || '') : [];
         const payload = {action:fieldId?'update_definition':'create_definition', app_label, model:model_name, field_id:fieldId || undefined,
             name:formData.get('name'), key:formData.get('key'), field_type:type, options, configuration,

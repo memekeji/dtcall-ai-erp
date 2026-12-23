@@ -237,7 +237,7 @@
 
             // 初始化表格
             function initTable(tab = '0') {
-                var url = '/adm/task/datalist/';
+                var url = '/task/datalist/';
                 if (tab !== '0') {
                     url += '?tab=' + tab;
                 }
@@ -356,7 +356,7 @@
                         shade: 0.3,
                         area: ['80%', '100%'],
                         offset: 'r',
-                        content: '/adm/task/detail/' + data.id + '/'
+                        content: '/task/detail/' + data.id + '/'
                     });
                 } else if (layEvent === 'edit') {
                     layer.open({
@@ -366,7 +366,7 @@
                         shade: 0.3,
                         area: ['80%', '100%'],
                         offset: 'r',
-                        content: '/adm/task/edit/' + data.id + '/',
+                        content: '/task/edit/' + data.id + '/',
                         end: function () {
                             table.reload('taskTable');
                         }
@@ -374,7 +374,7 @@
                 } else if (layEvent === 'delete') {
                     layer.confirm('确定删除这个任务吗？', function (index) {
                         $.ajax({
-                            url: '/adm/task/delete/' + data.id + '/',
+                            url: '/task/delete/' + data.id + '/',
                             type: 'POST',
                             headers: {'X-CSRFToken': getCookie('csrftoken')},
                             success: function (res) {
@@ -405,7 +405,7 @@
                     shade: 0.3,
                     area: ['80%', '100%'],
                     offset: 'r',
-                    content: '/adm/task/add/',
+                    content: '/task/add/',
                     end: function () {
                         layui.table.reload('taskTable');
                     }
