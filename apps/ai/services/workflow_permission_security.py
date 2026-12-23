@@ -292,27 +292,24 @@ class APIKeyManagementService:
         return None
 
     def check_rate_limit(self, key_id: str) -> bool:
-        """检查速率限制"""
+        """检查速率限制（使用 Django cache 实现跨进程窗口计数，替代原进程内 dict）"""
         if key_id not in self.api_keys:
             return False
 
         api_key = self.api_keys[key_id]
-        now = datetime.now()
+        cache_key = f'wf_rate:{key_id}'
+        window = self.rate_limit_window
 
-        window_start = now - timedelta(seconds=self.rate_limit_window)
+        try:
+            from django.core.cache import cache
+            count = cache.get_or_set(cache_key, 0, window)
+            if count >= api_key.rate_limit:
+                logger.warning(f"API密钥速率超限: {key_id}")
+                return False
+            cache.incr(cache_key)
+        except Exception as exc:
+            logger.warning(f"速率限制 cache 操作失败，放行请求: {exc}")
 
-        if key_id not in self.key_usage:
-            self.key_usage[key_id] = []
-
-        self.key_usage[key_id] = [
-            t for t in self.key_usage[key_id] if t > window_start
-        ]
-
-        if len(self.key_usage[key_id]) >= api_key.rate_limit:
-            logger.warning(f"API密钥速率超限: {key_id}")
-            return False
-
-        self.key_usage[key_id].append(now)
         return True
 
     def revoke_api_key(self, key_id: str) -> bool:

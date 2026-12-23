@@ -163,6 +163,7 @@ def _serialize_step(step):
     outcome_labels = {
         "success": "有数据",
         "empty": "空结果",
+        "no_data": "无有效数据",
         "unavailable": "来源不可用",
         "rate_limited": "已限流",
         "invalid_data": "数据异常",

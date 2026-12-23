@@ -270,6 +270,10 @@ class WaitProcessor(BaseNodeProcessor):
 
         if wait_seconds > 0 and wait_seconds < 3600:
             await asyncio.sleep(wait_seconds)
+        elif wait_seconds <= 0:
+            # delay 节点语义：最小等待 1 秒，避免 0 秒空转
+            wait_seconds = 1
+            await asyncio.sleep(1)
 
         return {
             output_var: True,

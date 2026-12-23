@@ -1,6 +1,5 @@
-import numpy as np
 import logging
-from apps.ai.models import AIKnowledgeItem, AIKnowledgeVector
+from apps.ai.models import AIKnowledgeItem, AIKnowledgeIndexJob
 from apps.ai.utils.ai_client import AIClient
 
 logger = logging.getLogger(__name__)
@@ -111,45 +110,33 @@ class VectorGenerationService:
             return []
 
     def _save_vector(self, knowledge_item, vector):
-        """存储向量"""
-        # 将向量转换为二进制
-        vector_bytes = np.array(vector).tobytes()
-        dimension = len(vector)
-
-        # 保存或更新向量
-        AIKnowledgeVector.objects.update_or_create(
+        """旧路径已废弃：不再写入 AIKnowledgeVector（BinaryField 双轨问题）。
+        改为创建/触发 AIKnowledgeIndexJob，由 RAG worker 完成向量化写入 AIKnowledgeChunk。"""
+        AIKnowledgeIndexJob.objects.get_or_create(
             knowledge_item=knowledge_item,
-            defaults={
-                'vector': vector_bytes,
-                'dimension': dimension
-            }
+            status='pending',
+            defaults={'max_attempts': 3},
+        )
+        logger.info(
+            f"已将知识条目 {knowledge_item.id} 加入索引队列（AIKnowledgeIndexJob），"
+            f"向量将由 RAG worker 写入 AIKnowledgeChunk。"
         )
 
     def get_vector_for_knowledge_item(self, knowledge_item_id):
-        """获取知识条目的向量"""
+        """触发索引作业，向量由 RAG worker 写入 AIKnowledgeChunk（不再从 AIKnowledgeVector 读取）。"""
         try:
-            vector_record = AIKnowledgeVector.objects.get(
-                knowledge_item_id=knowledge_item_id)
-            return np.frombuffer(
-                vector_record.vector,
-                dtype=np.float32).tolist()
-        except AIKnowledgeVector.DoesNotExist:
-            # 如果向量不存在，尝试生成向量
-            logger.info(f"向量不存在，尝试生成 - 知识条目ID: {knowledge_item_id}")
-            self.generate_vector_for_knowledge_item(knowledge_item_id)
-            # 再次尝试获取向量
-            try:
-                vector_record = AIKnowledgeVector.objects.get(
-                    knowledge_item_id=knowledge_item_id)
-                return np.frombuffer(
-                    vector_record.vector,
-                    dtype=np.float32).tolist()
-            except AIKnowledgeVector.DoesNotExist:
-                logger.error(f"无法获取或生成向量 - 知识条目ID: {knowledge_item_id}")
-                return None
+            knowledge_item = AIKnowledgeItem.objects.get(id=knowledge_item_id)
+            AIKnowledgeIndexJob.objects.get_or_create(
+                knowledge_item=knowledge_item,
+                status='pending',
+                defaults={'max_attempts': 3},
+            )
+            logger.info(f"已将知识条目 {knowledge_item_id} 加入索引队列")
+        except AIKnowledgeItem.DoesNotExist:
+            logger.error(f"无法找到知识条目 - ID: {knowledge_item_id}")
         except Exception as e:
-            logger.error(f"获取向量失败 - 知识条目ID: {knowledge_item_id}, 错误: {str(e)}")
-            return None
+            logger.error(f"触发索引作业失败 - 知识条目ID: {knowledge_item_id}, 错误: {str(e)}")
+        return None
 
 
 vector_generation_service = VectorGenerationService()

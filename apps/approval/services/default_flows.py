@@ -55,6 +55,24 @@ DEFAULT_FLOW_DEFINITIONS = {
         'type_name': '逾期配货审批',
         'step_name': '业务经理审批',
     },
+    'invoice_request': {
+        'name': '开票申请审批流程',
+        'code': 'DEFAULT_INVOICE_REQUEST',
+        'type_name': '开票审批',
+        'step_name': '部门负责人审批',
+    },
+    'project_approval': {
+        'name': '项目立项审批流程',
+        'code': 'DEFAULT_PROJECT_APPROVAL',
+        'type_name': '立项审批',
+        'step_name': '部门负责人审批',
+    },
+    'oa_request': {
+        'name': 'OA审批申请统一流程',
+        'code': 'DEFAULT_OA_REQUEST',
+        'type_name': 'OA审批',
+        'step_name': '部门负责人审批',
+    },
 }
 
 

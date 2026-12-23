@@ -10,52 +10,24 @@ from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth.models import Group
 from django.core.cache import cache
 
-from apps.user.config.permission_nodes import ADVANCED_FINANCE_MENUS, PERMISSION_NODES
+from apps.common.permission_utils import (
+    LEGACY_ROLE_PERMISSIONS,
+    effective_role_permissions,
+)
 from apps.user.models import Admin
+
+__all__ = [
+    'AUTH_CACHE_TIMEOUT',
+    'LEGACY_ROLE_PERMISSIONS',
+    'effective_role_permissions',
+    'clear_user_permission_cache',
+    'clear_user_permission_caches',
+    'AdminAuthBackend',
+]
 
 logger = logging.getLogger('django')
 
 AUTH_CACHE_TIMEOUT = 5 * 60
-
-# The role editor configures user.* nodes. These older module checks and grants
-# refer to the same operations, not to a general app-label wildcard.
-LEGACY_ROLE_PERMISSIONS = {
-    'user.view_admin': 'user.view_employee',
-    'user.view_disk_index': 'user.view_disk',
-    'marketing.view_marketingcampaign': 'user.view_ai_robot',
-    'finance.view_statistics': 'user.view_statistics',
-    **{f'ai.{action}_{model}': f'user.{action}_{code}'
-       for model, code in (('aimodelconfig', 'model_config'), ('aiknowledgebase', 'knowledge_base'),
-                           ('aiworkflow', 'ai_workflow'))
-       for action in ('view', 'add', 'change', 'delete')},
-    **{f'marketing.{code}': f'user.{code}' for code in (
-        'view_channelcredential', 'add_channelcredential', 'change_channelcredential',
-        'add_marketingcampaign', 'change_marketingcampaign',
-    )},
-    **{f'message.{entry["codename"]}': f'user.{entry["codename"]}'
-       for key in ('conversation_center', 'message_center', 'message_preference', 'message_stats')
-       for entry in PERMISSION_NODES['personal']['children'][key]['permissions']},
-    **{f'department.{action}_department': f'user.{action}_department'
-       for action in ('view', 'add', 'change', 'delete')},
-    **{f'finance.{action}_{model}': f'user.{action}_{role_code}'
-       for model, role_code in (('payment', 'payment'), ('invoice', 'invoice'),
-                                ('expense', 'reimbursement'), ('income', 'payment_receive'))
-       for action in ('view', 'add', 'change', 'delete', 'approve', 'submit')},
-    **{f'finance.{action}_{code}': f'user.{action}_{code}'
-       for code, _ in ADVANCED_FINANCE_MENUS.values()
-       for action in ('view', 'add', 'change', 'delete')},
-    **{f'finance.{code}': f'user.{code}' for code in (
-        'view_invoicerequest', 'add_invoicerequest', 'change_invoicerequest', 'view_orderfinancerecord',
-    )},
-}
-
-
-def effective_role_permissions(permissions):
-    permissions = set(permissions)
-    for legacy, configured in LEGACY_ROLE_PERMISSIONS.items():
-        if legacy in permissions or configured in permissions:
-            permissions.update((legacy, configured))
-    return permissions
 
 
 def clear_user_permission_cache(user_id, department_id=None):

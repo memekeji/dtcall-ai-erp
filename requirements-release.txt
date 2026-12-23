@@ -1,2 +1,0 @@
-Cython==3.3.2
-setuptools==80.9.0

@@ -640,15 +640,27 @@ class AcquisitionOrchestrator:
         else:
             failed = int(stats.get("failed", 0))
             processed = int(stats.get("processed", 0))
+            valid = int(stats.get("valid", stats.get("profiles", 0)))
             step.status = (
                 AcquisitionStep.Status.FAILED
                 if failed and not processed
                 else AcquisitionStep.Status.COMPLETED
             )
-            stats["outcome"] = "success" if processed else "empty"
-            stats["suggestion"] = (
-                "" if processed else "当前来源没有匹配结果，请放宽目标条件或补充关键词"
-            )
+            if processed and valid:
+                stats["outcome"] = "success"
+                stats["suggestion"] = ""
+            elif processed:
+                # 来源可用、请求成功，但解析出的有效记录数为 0
+                stats["outcome"] = "no_data"
+                stats["suggestion"] = (
+                    "来源可用且请求成功，但本次未解析出有效记录，"
+                    "请检查目标条件或来源数据覆盖范围"
+                )
+            else:
+                stats["outcome"] = "empty"
+                stats["suggestion"] = (
+                    "当前来源没有匹配结果，请放宽目标条件或补充关键词"
+                )
             step.next_run_at = None
             step.finished_at = self.clock()
         self._assert_owned(run.pk, worker_id, generation)
@@ -709,6 +721,7 @@ class AcquisitionOrchestrator:
                 self._validate_pending_queue(queue, pending_next_cursor)
                 stats["processed"] = int(stats.get("processed", 0)) + 1
                 if result.profile is not None:
+                    stats["valid"] = int(stats.get("valid", 0)) + 1
                     stats["profiles"] = int(stats.get("profiles", 0)) + int(
                         not result.idempotent
                     )
@@ -1249,6 +1262,7 @@ class AcquisitionOrchestrator:
         if explicit in {
             "success",
             "empty",
+            "no_data",
             "unavailable",
             "rate_limited",
             "invalid_data",
@@ -1256,7 +1270,19 @@ class AcquisitionOrchestrator:
         }:
             return explicit
         if step.status == AcquisitionStep.Status.COMPLETED:
-            return "success" if int(stats.get("processed", 0)) else "empty"
+            processed = int(stats.get("processed", 0))
+            # Only classify as no_data when the new 'valid' counter was written
+            # (i.e. the step ran through the updated _process_candidates path).
+            # Older/test stats with only 'processed' keep the previous "success" semantics.
+            if "valid" in stats or "profiles" in stats:
+                valid = int(stats.get("valid", stats.get("profiles", 0)))
+                if processed and valid:
+                    return "success"
+                if processed:
+                    return "no_data"
+            elif processed:
+                return "success"
+            return "empty"
         if step.status not in TERMINAL_STEP_STATUSES:
             return ""
         reason = stats.get("failure_reason")

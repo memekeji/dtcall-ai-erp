@@ -445,7 +445,7 @@ class LoopProcessor(BaseNodeProcessor):
                 'label': '最大迭代次数',
                 'default': 100,
                 'min': 1,
-                'max': 10000
+                'max': 500
             },
             'output_mode': {
                 'type': 'string',
@@ -480,6 +480,12 @@ class LoopProcessor(BaseNodeProcessor):
             step = config.get('step', 1)
             condition = config.get('condition', '')
             max_iterations = config.get('max_iterations', 100)
+            # 安全上限：钳制到 500，避免无界循环耗尽资源
+            if max_iterations > 500:
+                logger.warning(
+                    f"LoopProcessor: max_iterations={max_iterations} 超出安全上限 500，已钳制到 500"
+                )
+                max_iterations = 500
             output_mode = config.get('output_mode', 'last')
             collect_variable = config.get('collect_variable', '')
 

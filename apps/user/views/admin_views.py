@@ -1,6 +1,8 @@
 from django.views.generic import ListView, DetailView, CreateView, UpdateView, DeleteView
 from django.db import models, transaction, connection
+from django.db.models import F
 from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.utils import timezone
 from django.views.generic import View
 from django.urls import reverse_lazy
 from django.http import JsonResponse, Http404
@@ -19,10 +21,20 @@ import datetime
 logger = logging.getLogger(__name__)
 
 
+def _mask_mobile(mobile):
+    """手机号脱敏：保留前3后4，中间替换为****"""
+    if not mobile:
+        return mobile
+    s = str(mobile)
+    if len(s) <= 7:
+        return s
+    return s[:3] + '****' + s[-4:]
+
+
 class AdminListAPIView(LoginRequiredMixin, View):
     """员工列表API接口，提供JSON数据"""
     def get(self, request):
-        queryset = Admin.objects.all().order_by('-id')
+        queryset = filter_employees_by_department(Admin.objects.all(), request.user).order_by('-id')
         # 部门筛选
         department_id = request.GET.get('dept_id')
         if department_id:
@@ -75,7 +87,7 @@ class AdminListAPIView(LoginRequiredMixin, View):
                 'thumb': item.thumb if item.thumb else '/static/img/user-avatar.png',
                 'name': item.name,
                 'job_number': item.job_number,
-                'mobile': item.mobile,
+                'mobile': _mask_mobile(item.mobile),
                 'email': item.email,
                 'department_name': dept_map.get(item.did, ''),
                 'position_name': item.position_name,
@@ -368,61 +380,83 @@ def login_view(request):
         if not username or not password:
             return JsonResponse({'code': 1, 'msg': '用户名和密码不能为空'}, json_dumps_params={'ensure_ascii': False})
         
-        # 暴力破解防护：使用缓存跟踪登录失败次数
+        # 暴力破解防护：数据库持久化 + Redis 加速双层锁定
         from django.core.cache import cache
         from django.conf import settings
-        
+
+        FAIL_LIMIT = 5
+        LOCK_MINUTES = 15
+
         # 获取客户端IP
         client_ip = get_client_ip(request)
-        
+
+        # --- 数据库持久化账号锁定（不依赖 Redis 是否可用）---
+        try:
+            candidate = Admin.objects.filter(username=username).only(
+                'id', 'login_locked_until', 'login_fail_count').first()
+        except Exception:
+            candidate = None
+
+        if candidate and candidate.login_locked_until and candidate.login_locked_until > timezone.now():
+            remaining = int((candidate.login_locked_until - timezone.now()).total_seconds())
+            minutes = max(1, remaining // 60)
+            return JsonResponse({
+                'code': 1,
+                'msg': f'账号已锁定，请 {minutes} 分钟后再试'
+            }, json_dumps_params={'ensure_ascii': False})
+
         # 检查IP维度的全局锁定（防止暴力破解攻击）
         ip_lock_key = f'login_ip_lock:{client_ip}'
         if cache.get(ip_lock_key):
             remaining_time = cache.ttl(ip_lock_key)
             return JsonResponse({
-                'code': 1, 
+                'code': 1,
                 'msg': f'登录失败次数过多，请{int(remaining_time / 60)}分钟后再试'
             }, json_dumps_params={'ensure_ascii': False})
-        
+
         # 构造缓存键
         login_attempts_key = f'login_attempts:{client_ip}:{username}'
         ip_attempts_key = f'login_ip_attempts:{client_ip}'
         login_lock_key = f'login_lock:{client_ip}:{username}'
-        
-        # 检查账户是否被锁定
+
+        # 检查账户是否被锁定（Redis层）
         if cache.get(login_lock_key):
             remaining_time = cache.ttl(login_lock_key)
             return JsonResponse({
-                'code': 1, 
+                'code': 1,
                 'msg': f'登录失败次数过多，请{int(remaining_time / 60)}分钟后再试'
             }, json_dumps_params={'ensure_ascii': False})
-        
+
         try:
             # 使用Django内置的authenticate函数进行认证，自动处理模型匹配
             from django.contrib.auth import authenticate
             user = authenticate(request, username=username, password=password)
-            
+
             if user:
-                # 登录成功，清除失败次数记录
+                # 登录成功：清除失败计数（数据库 + Redis）
+                Admin.objects.filter(pk=user.pk).update(
+                    login_fail_count=0,
+                    login_locked_until=None,
+                )
                 cache.delete(login_attempts_key)
                 cache.delete(login_lock_key)
-                cache.delete(ip_attempts_key) if 'ip_attempts_key' in dir() else None
-                
+                cache.delete(ip_attempts_key)
+
                 # 安全会话管理：登录前重置会话，防止会话固定攻击
                 request.session.cycle_key()
-                
+
                 # 使用Django认证系统登录，确保安全会话管理
                 from django.contrib.auth import login
                 login(request, user)
                 user.last_login_time = current_timestamp()
                 user.login_num = (user.login_num or 0) + 1
                 user.save(update_fields=['last_login_time', 'login_num'])
-                
+
                 # 同时设置自定义会话（保持兼容性）
                 request.session['admin_id'] = user.id
                 request.session['admin_name'] = getattr(user, 'name', user.username)
                 request.session['admin_username'] = user.username
-                
+
                 # 记录登录日志
                 from ..models import AdminLog
                 AdminLog.objects.create(
@@ -433,48 +467,60 @@ def login_view(request):
                     ip=client_ip,
                     user_agent=request.META.get('HTTP_USER_AGENT', '')
                 )
-                
-                # 使用Django内置的权限系统，无需手动清除权限缓存
-                
-                # 安全会话管理：使用settings.py中配置的会话超时时间和自动更新机制
-                
+
                 return JsonResponse({
-                    'code': 0, 
+                    'code': 0,
                     'msg': '登录成功',
                     'data': {
                         'id': user.id,
                         'name': getattr(user, 'name', user.username),
                         'username': user.username,
-                        'redirect_url': settings.LOGIN_REDIRECT_URL  # 使用配置的重定向URL
+                        'redirect_url': settings.LOGIN_REDIRECT_URL
                     }
                 }, json_dumps_params={'ensure_ascii': False})
             else:
-                # 登录失败，增加失败次数
+                # 登录失败：数据库原子递增失败计数
+                if candidate:
+                    with transaction.atomic():
+                        Admin.objects.filter(pk=candidate.pk).update(
+                            login_fail_count=F('login_fail_count') + 1
+                        )
+                        updated = Admin.objects.filter(pk=candidate.pk).only(
+                            'login_fail_count').first()
+                        if updated and updated.login_fail_count >= FAIL_LIMIT:
+                            Admin.objects.filter(pk=candidate.pk).update(
+                                login_locked_until=timezone.now() + datetime.timedelta(minutes=LOCK_MINUTES),
+                                login_fail_count=0,
+                            )
+                            cache.set(login_lock_key, True, LOCK_MINUTES * 60)
+                            return JsonResponse({
+                                'code': 1,
+                                'msg': f'登录失败次数过多，账号已锁定 {LOCK_MINUTES} 分钟'
+                            }, json_dumps_params={'ensure_ascii': False})
+
+                # Redis层备用计数
                 attempts = cache.get(login_attempts_key, 0) + 1
-                cache.set(login_attempts_key, attempts, 300)  # 5分钟内有效
-                
-                # 检查IP维度的全局失败次数
+                cache.set(login_attempts_key, attempts, 300)
+
                 ip_attempts = cache.get(ip_attempts_key, 0) + 1
-                cache.set(ip_attempts_key, ip_attempts, 300)  # 5分钟内有效
-                
-                if attempts >= 5:
-                    # 超过5次失败，锁定15分钟
-                    cache.set(login_lock_key, True, 900)  # 15分钟锁定
+                cache.set(ip_attempts_key, ip_attempts, 300)
+
+                if attempts >= FAIL_LIMIT:
+                    cache.set(login_lock_key, True, 900)
                     return JsonResponse({
-                        'code': 1, 
+                        'code': 1,
                         'msg': '登录失败次数过多，请15分钟后再试'
                     }, json_dumps_params={'ensure_ascii': False})
-                
-                # 如果IP维度的失败次数超过20次，锁定该IP 30分钟
+
                 if ip_attempts >= 40:
-                    cache.set(ip_lock_key, True, 1800)  # 30分钟锁定
+                    cache.set(ip_lock_key, True, 1800)
                     return JsonResponse({
-                        'code': 1, 
+                        'code': 1,
                         'msg': '登录失败次数过多，请30分钟后再试'
                     }, json_dumps_params={'ensure_ascii': False})
-                
+
                 return JsonResponse({
-                    'code': 1, 
+                    'code': 1,
                     'msg': '用户名或密码错误'
                 }, json_dumps_params={'ensure_ascii': False})
         except Exception as e:
@@ -559,51 +605,71 @@ def login_submit(request):
         
     # 获取客户端 IP
     client_ip = get_client_ip(request)
-    
+
+    FAIL_LIMIT = 5
+    LOCK_MINUTES = 15
+
+    # --- 数据库持久化账号锁定 ---
+    try:
+        candidate = Admin.objects.filter(username=username).only(
+            'id', 'login_locked_until', 'login_fail_count').first()
+    except Exception:
+        candidate = None
+
+    if candidate and candidate.login_locked_until and candidate.login_locked_until > timezone.now():
+        remaining = int((candidate.login_locked_until - timezone.now()).total_seconds())
+        minutes = max(1, remaining // 60)
+        return JsonResponse({
+            'code': 1,
+            'msg': f'账号已锁定，请 {minutes} 分钟后再试'
+        }, json_dumps_params={'ensure_ascii': False})
+
     # 检查 IP 维度的全局锁定（防止暴力破解攻击）
     ip_lock_key = f'login_ip_lock:{client_ip}'
     if cache.get(ip_lock_key):
         return JsonResponse({
-            'code': 1, 
+            'code': 1,
             'msg': '登录失败次数过多，请 30 分钟后再试'
         }, json_dumps_params={'ensure_ascii': False})
-    
+
     # 构造缓存键
     login_attempts_key = f'login_attempts:{client_ip}:{username}'
     login_lock_key = f'login_lock:{client_ip}:{username}'
-    
-    # 检查账户是否被锁定
+
+    # 检查账户是否被锁定（Redis层）
     if cache.get(login_lock_key):
         return JsonResponse({
-            'code': 1, 
+            'code': 1,
             'msg': '登录失败次数过多，请 15 分钟后再试'
         }, json_dumps_params={'ensure_ascii': False})
-    
+
     try:
         # 使用 Django 内置的 authenticate 函数进行认证，自动处理模型匹配
         from django.contrib.auth import authenticate, login
-        
+
         # 认证用户
         user = authenticate(request, username=username, password=password)
-        
+
         if user:
-            # 登录成功，清除失败次数记录
+            # 登录成功：清除失败计数（数据库 + Redis）
+            Admin.objects.filter(pk=user.pk).update(
+                login_fail_count=0,
+                login_locked_until=None,
+            )
             cache.delete(login_attempts_key)
             cache.delete(login_lock_key)
-            
+
             # 使用 Django 认证系统登录；login() 内部会负责安全地轮换会话。
             login(request, user)
             user.last_login_time = current_timestamp()
             user.login_num = (user.login_num or 0) + 1
             user.save(update_fields=['last_login_time', 'login_num'])
-            
-            # 继承用户所属部门的默认角色
-            
+
             # 同时设置自定义会话（保持兼容性）
             request.session['admin_id'] = user.id
             request.session['admin_name'] = getattr(user, 'name', user.username)
             request.session['admin_username'] = user.username
-            
+
             # 记录登录日志
             from ..models import AdminLog
             AdminLog.objects.create(
@@ -614,9 +680,9 @@ def login_submit(request):
                 ip=client_ip,
                 user_agent=request.META.get('HTTP_USER_AGENT', '')
             )
-            
+
             return JsonResponse({
-                'code': 0, 
+                'code': 0,
                 'msg': '登录成功',
                 'data': {
                     'id': user.id,
@@ -626,20 +692,39 @@ def login_submit(request):
                 }
             }, json_dumps_params={'ensure_ascii': False})
         else:
-            # 登录失败，增加失败次数
+            # 登录失败：数据库原子递增失败计数
+            if candidate:
+                with transaction.atomic():
+                    Admin.objects.filter(pk=candidate.pk).update(
+                        login_fail_count=F('login_fail_count') + 1
+                    )
+                    updated = Admin.objects.filter(pk=candidate.pk).only(
+                        'login_fail_count').first()
+                    if updated and updated.login_fail_count >= FAIL_LIMIT:
+                        Admin.objects.filter(pk=candidate.pk).update(
+                            login_locked_until=timezone.now() + datetime.timedelta(minutes=LOCK_MINUTES),
+                            login_fail_count=0,
+                        )
+                        cache.set(login_lock_key, True, LOCK_MINUTES * 60)
+                        return JsonResponse({
+                            'code': 1,
+                            'msg': f'登录失败次数过多，账号已锁定 {LOCK_MINUTES} 分钟'
+                        }, json_dumps_params={'ensure_ascii': False})
+
+            # Redis层备用计数
             attempts = cache.get(login_attempts_key, 0) + 1
             cache.set(login_attempts_key, attempts, 300)  # 5 分钟内有效
-            
+
             # 检查 IP 维度的全局失败次数
             ip_attempts_key = f'login_ip_attempts:{client_ip}'
             ip_attempts = cache.get(ip_attempts_key, 0) + 1
             cache.set(ip_attempts_key, ip_attempts, 300)  # 5 分钟内有效
-            
-            if attempts >= 5:
+
+            if attempts >= FAIL_LIMIT:
                 # 超过 5 次失败，锁定 15 分钟
                 cache.set(login_lock_key, True, 900)  # 15 分钟锁定
                 return JsonResponse({
-                    'code': 1, 
+                    'code': 1,
                     'msg': '登录失败次数过多，请 15 分钟后再试'
                 }, json_dumps_params={'ensure_ascii': False})
             
@@ -647,12 +732,12 @@ def login_submit(request):
             if ip_attempts >= 20:
                 cache.set(ip_lock_key, True, 1800)  # 30 分钟锁定
                 return JsonResponse({
-                    'code': 1, 
+                    'code': 1,
                     'msg': '登录失败次数过多，请 30 分钟后再试'
                 }, json_dumps_params={'ensure_ascii': False})
-            
+
             return JsonResponse({
-                'code': 1, 
+                'code': 1,
                 'msg': '用户名或密码错误'
             }, json_dumps_params={'ensure_ascii': False})
     except Exception as e:

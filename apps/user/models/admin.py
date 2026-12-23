@@ -55,6 +55,7 @@ class Admin(AbstractUser):
         max_length=100, default='', verbose_name='职务')
     position_rank = models.IntegerField(default=0, verbose_name='职级')
     type = models.CharField(max_length=20, default='', verbose_name='员工类型')
+    # 历史遗留：语义为员工类型，勿用于 Django admin 判定，计划重命名 employee_type
     is_staff = models.IntegerField(
         default=1, verbose_name='身份类型:1企业员工,2劳务派遣,3兼职员工')
     job_number = models.CharField(
@@ -117,6 +118,8 @@ class Admin(AbstractUser):
     last_login_ip = models.CharField(
         max_length=64, default='', verbose_name='最后登录IP')
     is_lock = models.IntegerField(default=0, verbose_name='是否锁屏:1是0否')
+    login_fail_count = models.PositiveIntegerField(default=0, verbose_name='连续登录失败次数')
+    login_locked_until = models.DateTimeField(null=True, blank=True, verbose_name='账号锁定截止时间')
     auth_did = models.IntegerField(default=0, verbose_name='数据权限类型')
     auth_dids = models.CharField(
         max_length=500,

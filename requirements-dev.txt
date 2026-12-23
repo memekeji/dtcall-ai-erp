@@ -1,0 +1,9 @@
+# 开发与质量工具，生产运行时不需要
+-r requirements.txt
+
+flake8==7.0.0
+black==24.4.2
+isort==5.13.2
+mypy==1.10.1
+django-debug-toolbar==4.2.0
+django-extensions==3.2.3

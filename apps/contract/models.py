@@ -407,7 +407,7 @@ class Contract(models.Model):
         max_length=255,
         default='',
         verbose_name='签约主体')
-    customer_id = models.IntegerField(default=0, verbose_name='关联客户ID')
+    customer_id = models.IntegerField(default=0, db_index=True, verbose_name='关联客户ID')
     customer = models.CharField(
         max_length=255,
         default='',
@@ -496,6 +496,11 @@ class Contract(models.Model):
 
     def __str__(self):
         return self.name
+
+    @classmethod
+    def active(cls):
+        """返回未软删除的合同 QuerySet。"""
+        return cls.objects.filter(delete_time=0)
 
     @property
     def scan_file_name(self):

@@ -25,7 +25,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install -r requirements.txt
+        pip install -r requirements-dev.txt
     - name: Validate Docker Compose configuration
       env:
         POSTGRES_PASSWORD: ci-postgres-password
@@ -157,3 +157,14 @@ jobs:
       run: python -m pip install -r requirements.txt
     - name: Verify migration recovery on MySQL
       run: python manage.py test apps.system.tests_migrate_idempotent -v 2
+
+  repo-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v3
+    - name: Reject committed SQLite DBs, PDFs, .env, and extract requirements
+      run: |
+        if git ls-files | grep -Ei '\.(sqlite3|pdf)$|^\.env$|requirements_.*_extract'; then
+          echo "ERROR: forbidden file types found in git index"
+          exit 1
+        fi

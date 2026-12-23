@@ -181,7 +181,6 @@ if _allowed_hosts_env:
 else:
     ALLOWED_HOSTS = [
         'www.dtcall.cn',
-        '192.168.1.152:8000',
         'erp.dtcall.cn',
         'erp.51mimu.com'
     ]
@@ -208,7 +207,6 @@ SECURE_HSTS_PRELOAD = _env_bool('SECURE_HSTS_PRELOAD', not DEBUG)
 # CSRF信任的源列表，可通过 CSRF_TRUSTED_ORIGINS 追加或覆盖生产域名。
 _default_csrf_trusted_origins = [
     'https://www.dtcall.cn',  # 主域名
-    'http://192.168.1.152',
     'https://erp.dtcall.cn',  # ERP生产域名
     'https://erp.51mimu.com',   # 正式环境
 ]
@@ -224,6 +222,9 @@ AUTHENTICATION_BACKENDS = [
 ]
 
 X_FRAME_OPTIONS = os.environ.get('X_FRAME_OPTIONS', 'SAMEORIGIN')
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SESSION_COOKIE_HTTPONLY = True
+CSRF_COOKIE_HTTPONLY = True
 
 # ONLYOFFICE integration
 ONLYOFFICE_ENABLED = _env_bool('ONLYOFFICE_ENABLED', False)
@@ -771,6 +772,33 @@ USE_TZ = False
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_ENABLE_UTC = False
 
+try:
+    from celery.schedules import crontab
+
+    CELERY_BEAT_SCHEDULE = {
+        'message-send-birthday-greetings': {
+            'task': 'apps.message.tasks.send_birthday_greetings',
+            'schedule': crontab(hour=9, minute=0),
+        },
+        # 客户采集 Worker 单次迭代，每 5 分钟触发（取代 startup_tasks 子进程）
+        'acquisition-worker-periodic': {
+            'task': 'apps.common.periodic_tasks.run_acquisition_worker_once',
+            'schedule': 300,
+        },
+        # 项目风险分析，每天 12:05 执行一次
+        'project-risk-refresh-periodic': {
+            'task': 'apps.common.periodic_tasks.run_project_risk_refresh_once',
+            'schedule': crontab(hour=12, minute=5),
+        },
+        # 知识库索引 Worker 单次迭代，每分钟触发（取代 startup_tasks 子进程）
+        'knowledge-worker-periodic': {
+            'task': 'apps.common.periodic_tasks.run_knowledge_worker_once',
+            'schedule': 60,
+        },
+    }
+except ImportError:  # celery optional — task remains manually triggerable
+    CELERY_BEAT_SCHEDULE = {}
+
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
@@ -811,6 +839,7 @@ REST_FRAMEWORK = {
     # 权限类配置
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
+        'apps.common.drf_permissions.RBACPermission',
     ],
     # 分页类配置
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',

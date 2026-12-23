@@ -91,6 +91,7 @@ class BaseAIClient:
         self.timeout = 30
         self.max_retries = 1
         self.retry_delay = 1
+        self.last_usage = None  # 最近一次请求的 token 用量 dict，格式：{prompt_tokens, completion_tokens, total_tokens, model}
 
     def _join_url(self, path, default_base=None):
         base = (self.base_url or default_base or '').rstrip('/')
@@ -434,6 +435,17 @@ class OpenAIClient(BaseAIClient):
         try:
             response = self._make_request("POST", url, headers=headers, json=data)
             result = response.json()
+            # 记录 token 用量
+            usage = result.get('usage')
+            if isinstance(usage, dict):
+                self.last_usage = {
+                    'prompt_tokens': usage.get('prompt_tokens', 0),
+                    'completion_tokens': usage.get('completion_tokens', 0),
+                    'total_tokens': usage.get('total_tokens', 0),
+                    'model': result.get('model', data.get('model', '')),
+                }
+            else:
+                self.last_usage = None
             return self._parse_chat_response(result, kwargs)
         except Exception as e:
             self._raise_safe_error("OpenAI REST 调用失败", e)
@@ -1551,7 +1563,10 @@ class AIClient:
 
     def chat_completion(self, messages, **kwargs):
         self._refresh_database_client()
-        return self.client.chat_completion(messages, **kwargs)
+        self.client.last_usage = None
+        result = self.client.chat_completion(messages, **kwargs)
+        self.last_usage = self.client.last_usage
+        return result
 
     def tool_completion(self, messages, tools):
         self._refresh_database_client()

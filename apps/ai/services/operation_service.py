@@ -41,7 +41,7 @@ class AIOperationService:
         AIOperationConfirmation.objects.create(
             operation=operation,
             token=token,
-            expires_at=timezone.now() + timedelta(minutes=10),
+            expires_at=timezone.now() + timedelta(minutes=2),
         )
         return operation
 

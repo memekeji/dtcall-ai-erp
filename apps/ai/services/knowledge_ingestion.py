@@ -212,6 +212,25 @@ class KnowledgeIndexWorker:
     def run_once(self, worker_id):
         from apps.system.deployment import require_capability
         require_capability('knowledge')
+
+        # 告警：最老 pending job 超过 5 分钟未处理
+        try:
+            oldest_pending = AIKnowledgeIndexJob.objects.filter(status='pending').order_by('created_at').first()
+            if oldest_pending:
+                from django.utils import timezone as _tz
+                from datetime import timedelta as _td
+                stale_threshold = _tz.now() - _td(minutes=5)
+                if oldest_pending.created_at < stale_threshold:
+                    pending_count = AIKnowledgeIndexJob.objects.filter(status='pending').count()
+                    import logging as _logging
+                    _logger = _logging.getLogger(__name__)
+                    _logger.error(
+                        f"[KnowledgeIndexWorker] 知识索引积压告警：存在 {pending_count} 条 pending job，"
+                        f"最老 job={oldest_pending.pk} 创建于 {oldest_pending.created_at}（超过 5 分钟未处理）"
+                    )
+        except Exception:
+            pass
+
         job = self._claim(worker_id)
         if not job:
             return None
