@@ -311,7 +311,7 @@ class DeploymentTests(TestCase):
         self.assertTrue(deployment.accept_license(self.signed(expires=self.now - 100), UUID, allow_register=True, now=self.now))
         order_no = 'DT20261211000000ABCDEF1234567890'
         token = 'A' * 43
-        send.return_value = {'orderNo': order_no, 'checkoutUrl': f'https://www.dtcall.cn/renewal#orderNo={order_no}&token={token}'}
+        send.return_value = {'orderNo': order_no, 'checkoutUrl': f'https://custom.example/renewal#orderNo={order_no}&token={token}'}
         path = reverse('system:deployment_create_order')
         state = deployment.get_state()
         state.data['deployment_domain'] = 'erp.example.test'
@@ -337,7 +337,7 @@ class DeploymentTests(TestCase):
         self.assertRegex(body['machineCode'], r'^[0-9a-f]{64}$')
         self.assertRegex(body['proof'], r'^[0-9a-f]{64}$')
         self.assertEqual(send.call_args.kwargs['headers']['Authorization'].split()[0], 'Bearer')
-        send.return_value['checkoutUrl'] = send.return_value['checkoutUrl'].replace('www.dtcall.cn', 'other.example')
+        send.return_value['checkoutUrl'] = send.return_value['checkoutUrl'].replace('custom.example', 'other.example')
         self.assertEqual(self.client.post(path, selection, content_type='application/json').status_code, 502)
 
     def test_renewal_cannot_be_rolled_back_and_expiration_beats_offline_cache(self):
@@ -472,6 +472,64 @@ class DeploymentTests(TestCase):
         send.assert_not_called()
         deployment.set_telemetry(True)
         self.assertEqual(deployment.get_state().telemetry_epoch, epoch + 1)
+
+    @patch('apps.system.deployment.request_official')
+    def test_epoch_rollback_recovers_without_resurrecting_withdrawn_statistics(self, send):
+        deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now)
+        deployment.set_telemetry(True)
+        state = deployment.get_state()
+        state.data['telemetry_epoch'] = 20
+        self.assertTrue(deployment._save(state))
+        response = httpx.Response(409, request=httpx.Request('POST', 'https://www.dtcall.cn/'),
+                                  json={'data': {'serverTelemetryEpoch': 3, 'telemetryWithdrawn': False}})
+        send.side_effect = httpx.HTTPStatusError('conflict', request=response.request, response=response)
+        deployment.sync_once()
+        self.assertEqual(deployment.get_state().telemetry_epoch, 4)
+        send.side_effect = None
+        send.return_value = {}
+        state = deployment.get_state()
+        state.data['telemetry_due'] = 0
+        self.assertTrue(deployment._save(state))
+        deployment.sync_once()
+        self.assertEqual(send.call_args.args[0], 'telemetry')
+        self.assertEqual(deployment.get_state().data['telemetry_last_error'], '')
+
+        response = httpx.Response(409, request=httpx.Request('POST', 'https://www.dtcall.cn/'),
+                                  json={'data': {'serverTelemetryEpoch': 3, 'telemetryWithdrawn': True}})
+        send.side_effect = httpx.HTTPStatusError('conflict', request=response.request, response=response)
+        state = deployment.get_state()
+        state.data.update(telemetry_due=0, reported_at=0)
+        self.assertTrue(deployment._save(state))
+        deployment.sync_once()
+        self.assertEqual(deployment.get_state().telemetry_choice, 'declined')
+        self.assertEqual(deployment.get_state().telemetry_epoch, 3)
+
+    def test_direct_service_base_uses_configured_license_url(self):
+        for base in (deployment.OFFICIAL_LICENSE_BASE, 'https://private.example/deployments'):
+            with override_settings(DTCALL_LICENSE_URL=base, DEBUG=False):
+                self.assertEqual(deployment.direct_service_base(), base)
+                with patch('apps.system.deployment.httpx.Client') as client:
+                    request = client.return_value.__enter__.return_value.request
+                    request.return_value = httpx.Response(200, json={'code': 0, 'data': {}},
+                                                          request=httpx.Request('POST', f'{base}/telemetry'))
+                    deployment.request_official('telemetry', {'uuid': UUID})
+                    self.assertEqual(request.call_args.args, ('POST', f'{base}/telemetry'))
+
+    @override_settings(DTCALL_DEPLOYMENT_WORKER=False)
+    def test_status_view_exposes_sync_diagnostics_to_superuser_only(self):
+        from apps.user.models import Admin
+
+        deployment.accept_license(self.signed(), UUID, allow_register=True, now=self.now)
+        state = deployment.get_state()
+        state.data.update(telemetry_last_error='HTTP_503', license_last_error='CONNECTION_FAILED')
+        self.assertTrue(deployment._save(state))
+        path = reverse('system:deployment_status')
+        self.client.force_login(Admin.objects.create_user(username='sync-user', password='test-only-password'))
+        self.assertNotIn('sync', self.client.get(path).json())
+        self.client.force_login(Admin.objects.create_superuser(username='sync-admin', password='test-only-password'))
+        sync = self.client.get(path).json()['sync']
+        self.assertEqual(sync['telemetry_last_error'], 'HTTP_503')
+        self.assertEqual(sync['license_last_error'], 'CONNECTION_FAILED')
 
     def test_http_delete_conflict_raises_and_does_not_return_success(self):
         response = httpx.Response(409, request=httpx.Request('DELETE', 'https://www.dtcall.cn/'))

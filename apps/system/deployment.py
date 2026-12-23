@@ -414,14 +414,7 @@ def verification_endpoint(base):
 
 
 def direct_service_base():
-    if settings.DEBUG:
-        try:
-            base = official_base()
-            if httpx.URL(base).host in {'127.0.0.1', 'localhost'}:
-                return base
-        except ValueError:
-            pass
-    return OFFICIAL_LICENSE_BASE
+    return official_base()
 
 
 def request_official(endpoint, payload, *, method='POST', headers=None, timeout=10.0):
@@ -558,7 +551,7 @@ def sync_once():
             try:
                 conflict = exc.response.json()['data']
                 epoch, withdrawn = conflict['serverTelemetryEpoch'], conflict['telemetryWithdrawn']
-                if type(epoch) is int and state.telemetry_epoch <= epoch < 2 ** 53 and type(withdrawn) is bool:
+                if type(epoch) is int and 0 < epoch < 2 ** 53 and type(withdrawn) is bool:
                     # A server-side withdrawal must never be undone by an automatic retry.
                     if withdrawn and not state.delete_pending:
                         changes.update(telemetry_choice='declined', consent_version='', consent_at=0,

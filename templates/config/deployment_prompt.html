@@ -2,8 +2,24 @@
 <link rel="stylesheet" href="{% static 'css/deployment.css' %}">
 <div id="deployment-status" hidden role="status" class="deployment-notice">
     <span>部署授权不可用，当前仅可查询和导出。</span>
+    {% if request.user.is_superuser %}
+    <span class="deployment-status-actions">
+        <button id="deployment-status-renew" type="button" class="deployment-status-link" hidden>办理续费</button>
+        <button id="deployment-status-verify" type="button" class="deployment-status-link" hidden>重新验证</button>
+    </span>
+    {% endif %}
 </div>
-<dialog id="deployment-message" class="deployment-dialog" aria-labelledby="deployment-message-title">
+{% if request.user.is_superuser %}
+<div id="deployment-payment-progress" hidden role="status" class="deployment-payment-progress">
+    <i class="layui-icon layui-icon-loading" aria-hidden="true"></i>
+    <span id="deployment-payment-progress-text"></span>
+    <span class="deployment-payment-progress-actions">
+        <button id="deployment-payment-progress-open" type="button" class="deployment-renewal-inline-btn">查看核验进度</button>
+        <button id="deployment-payment-progress-verify" type="button" class="deployment-renewal-inline-btn">立即验证</button>
+    </span>
+</div>
+{% endif %}
+<dialog id="deployment-message" class="deployment-dialog" aria-modal="true" aria-labelledby="deployment-message-title">
     <h2 id="deployment-message-title">系统已进入只读模式</h2>
     <p id="deployment-message-text"></p>
     {% if request.user.is_superuser %}
@@ -16,23 +32,33 @@
     <form method="dialog"><button type="submit" class="layui-btn layui-btn-primary">继续只读使用</button></form>
 </dialog>
 {% if request.user.is_superuser %}
-<dialog id="deployment-renewal-dialog" class="deployment-dialog deployment-renewal-dialog" aria-labelledby="deployment-renewal-page-title">
+<dialog id="deployment-renewal-dialog" class="deployment-dialog deployment-renewal-dialog" aria-modal="true"
+        aria-labelledby="deployment-renewal-page-title" aria-describedby="deployment-renewal-subtitle">
     <div class="deployment-dialog-heading">
         <div>
-            <h2 id="deployment-renewal-page-title">续费后继续使用</h2>
-            <p>选择合适的授权周期，支付成功并通过官网核验后，系统会自动恢复完整使用。</p>
+            <div class="deployment-renewal-eyebrow">DTCALL · 部署授权续费</div>
+            <h2 id="deployment-renewal-page-title" tabindex="-1">续费后继续使用</h2>
+            <p id="deployment-renewal-subtitle">选择授权周期，支付核验通过即自动恢复写入权限。</p>
+            <div class="deployment-renewal-promise">
+                <span><i class="layui-icon layui-icon-ok" aria-hidden="true"></i>支付核验通过即恢复写入权限</span>
+                <span><i class="layui-icon layui-icon-ok" aria-hidden="true"></i>官网自动核验</span>
+                <span><i class="layui-icon layui-icon-ok" aria-hidden="true"></i>支付宝安全支付</span>
+            </div>
         </div>
-        <span class="deployment-dialog-status">当前为只读模式</span>
+        <span class="deployment-dialog-status">待解锁 · 当前只读</span>
     </div>
     {% include 'config/deployment_renewal.html' %}
-    <form method="dialog"><button type="submit" class="layui-btn layui-btn-primary">关闭并继续只读使用</button></form>
+    <form method="dialog">
+        <span class="deployment-renewal-footer-note">支付完成即触发官网自动核验，无需人工操作</span>
+        <button id="deployment-renewal-close" type="submit" class="layui-btn layui-btn-primary deployment-renewal-ghost">关闭并继续只读使用</button>
+    </form>
 </dialog>
 {% endif %}
 <form id="deployment-options" hidden data-status-url="{% url 'system:deployment_status' %}">
     {% csrf_token %}
 </form>
 {% if request.user.is_superuser %}
-<dialog id="deployment-consent" class="deployment-dialog" aria-labelledby="deployment-consent-title">
+<dialog id="deployment-consent" class="deployment-dialog" aria-modal="true" aria-labelledby="deployment-consent-title">
     <h2 id="deployment-consent-title">DTCall 服务协议与使用统计</h2>
     {% include 'config/deployment_terms.html' %}
     <form action="{% url 'system:deployment_settings' %}" method="post">

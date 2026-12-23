@@ -74,4 +74,523 @@
 .deployment-settings dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .3rem 1rem; }
 .deployment-settings dd { margin: 0; overflow-wrap: anywhere; }
 .deployment-settings summary { cursor: pointer; }
-.deployment-dialog :focus-visible, .deployment-settings :focus-visible { outline: 2px solid #155d75; outline-offset: 3px; }
+.deployment-dialog :focus-visible, .deployment-settings :focus-visible { outline: 2px solid #1677FF; outline-offset: 3px; }
+
+/* -------------------------------------------------------------------------- */
+/* Midnight Atelier · 续费弹窗作用域样式                                        */
+/* 所有规则均挂在 #deployment-renewal-dialog 下，绝不污染后台其他 .layui-btn       */
+/* -------------------------------------------------------------------------- */
+#deployment-renewal-dialog {
+    --dr-surface: #F7FAFE;
+    --dr-surface-card-start: #FFFFFF;
+    --dr-surface-card-end: #FAFCFF;
+    --dr-surface-band: #EEF4FB;
+    --dr-surface-disabled: #E4EBF4;
+    --dr-ink: #0F2239;
+    --dr-ink-secondary: #4F6582;
+    --dr-ink-muted: #5C728E;
+    --dr-ink-footer: #4C607B;
+    --dr-ink-dark: #B4C7DF;
+    --dr-gold: #E7C88A;
+    --dr-gold-light: #F5E0B0;
+    --dr-gold-deep: #D7AE66;
+    --dr-gold-price: #F3DFB6;
+    --dr-gold-ink: #241704;
+    --dr-ice: #7EC8FF;
+    --dr-border: #DCE6F2;
+    --dr-border-strong: #6E8EB4;
+    --dr-divider: #E3ECF6;
+    --dr-blue-check: #1677FF;
+    --dr-blue-ink: #123A6B;
+    --dr-error-bg: #FEF2F2;
+    --dr-error-border: #F5C2C2;
+    --dr-error-ink: #B42318;
+    --dr-progress-bg: #EEF4FB;
+    --dr-progress-border: #6E8EB4;
+    --dr-progress-ink: #142238;
+    --dr-amber-dot: #E6B96B;
+    --dr-focus-light: #0F4FA8;
+    --dr-focus-dark: #F5E0B0;
+    --dr-focus-gold: #F7FAFE;
+    /* 兜底覆盖 layui.css 尾部蓝青渐变，防止任何未显式声明的按钮回退为蓝青材质 */
+    --dtcall-primary: #E7C88A;
+    --dtcall-cyan: #D7AE66;
+
+    inline-size: min(1040px, calc(100vw - 48px));
+    max-inline-size: none;
+    max-block-size: min(700px, calc(100dvh - 48px));
+    margin: auto;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid rgba(231, 200, 138, .28);
+    border-radius: 20px;
+    background: var(--dr-surface);
+    color: var(--dr-ink);
+    font-family: var(--dt-font, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 36px 90px -24px rgba(4, 12, 26, .72), 0 12px 32px -12px rgba(4, 12, 26, .42);
+}
+#deployment-renewal-dialog::backdrop {
+    background: radial-gradient(120% 90% at 50% 18%, rgba(12, 28, 50, .54) 0%, rgba(5, 12, 24, .80) 100%);
+    backdrop-filter: blur(6px) saturate(108%);
+}
+#deployment-renewal-dialog :focus-visible { outline: 2px solid var(--dr-focus-light); outline-offset: 3px; }
+#deployment-renewal-dialog #deployment-renewal-page-title:focus { outline: none; }
+
+/* 顶幕：深蓝夜航 + 金→冰蓝发丝线 + 静态信任行 */
+#deployment-renewal-dialog .deployment-dialog-heading {
+    position: relative;
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
+    flex: 0 0 auto; padding: 22px 34px 18px;
+    background: radial-gradient(72% 130% at 88% -28%, rgba(126, 200, 255, .20), transparent 62%),
+                linear-gradient(148deg, #0A1729 0%, #10243F 46%, #163456 100%);
+    border-bottom: 1px solid transparent;
+}
+#deployment-renewal-dialog .deployment-dialog-heading::after {
+    content: ""; position: absolute; inset-inline: 0; bottom: 0; height: 1px; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(231, 200, 138, .55) 28%, rgba(126, 200, 255, .45) 72%, transparent);
+}
+#deployment-renewal-dialog .deployment-renewal-eyebrow {
+    margin: 0 0 6px; font-size: 11px; line-height: 1.3; font-weight: 700;
+    letter-spacing: .16em; color: #F5E0B0;
+}
+#deployment-renewal-dialog .deployment-dialog-heading h2 {
+    margin: 0; font-size: 28px; line-height: 1.25; font-weight: 700; color: #F4F8FF;
+}
+#deployment-renewal-dialog #deployment-renewal-subtitle {
+    margin: 6px 0 0; max-inline-size: 66ch; text-wrap: pretty;
+    font-size: 13.5px; line-height: 1.55; font-weight: 400; color: #B4C7DF;
+}
+#deployment-renewal-dialog .deployment-dialog-status {
+    display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto;
+    padding: 6px 12px; border: 1px solid rgba(244, 199, 122, .38); border-radius: 999px;
+    background: rgba(244, 199, 122, .12); color: #FDE2B0;
+    font-size: 12px; line-height: 1.3; font-weight: 600; white-space: nowrap;
+}
+#deployment-renewal-dialog .deployment-dialog-status::before {
+    content: ""; inline-size: 6px; block-size: 6px; border-radius: 50%;
+    background: var(--dr-amber-dot); flex: 0 0 auto;
+    animation: deployment-breathe 2.4s ease-in-out infinite;
+}
+@keyframes deployment-breathe { 0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(230, 185, 107, .55); } 50% { opacity: .55; box-shadow: 0 0 0 5px rgba(230, 185, 107, 0); } }
+#deployment-renewal-dialog .deployment-renewal-promise {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px;
+    margin-block-start: 14px; font-size: 12.5px; line-height: 1.5; font-weight: 600; color: #B4C7DF;
+}
+#deployment-renewal-dialog .deployment-renewal-promise span { display: inline-flex; align-items: center; gap: 5px; }
+#deployment-renewal-dialog .deployment-renewal-promise .layui-icon { color: var(--dr-ice); font-size: 12px; }
+
+/* 冷白主体 */
+#deployment-renewal-dialog .deployment-renewal {
+    flex: 1 1 auto; min-block-size: 0; overflow-y: auto;
+    overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable;
+    display: block; margin: 0; padding: 18px 34px 16px;
+    background: var(--dr-surface);
+}
+#deployment-renewal-dialog .deployment-renewal[hidden] { display: none; }
+#deployment-renewal-dialog .deployment-renewal-heading {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 0 0 12px;
+}
+#deployment-renewal-dialog #deployment-renewal-section-label {
+    margin: 0; color: var(--dr-ink); font-size: 13px; line-height: 1.4; font-weight: 700;
+}
+#deployment-renewal-dialog .deployment-renewal-trust {
+    display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto;
+    color: var(--dr-blue-ink); font-size: 12px; line-height: 1.5; font-weight: 600; white-space: nowrap;
+}
+#deployment-renewal-dialog .deployment-renewal-trust .layui-icon { font-size: 14px; color: var(--dr-blue-check); }
+
+/* 套餐网格：列数由 [data-plan-count] 驱动，DOM 顺序恒定 */
+#deployment-renewal-dialog .deployment-plan-grid {
+    display: grid; grid-template-columns: repeat(var(--dr-plan-cols, 3), minmax(0, 1fr));
+    gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0;
+}
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="1"] { --dr-plan-cols: 1; max-inline-size: 380px; margin-inline: auto; }
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="2"] { --dr-plan-cols: 2; max-inline-size: 720px; margin-inline: auto; }
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="3"] { --dr-plan-cols: 3; }
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] { --dr-plan-cols: 4; }
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="5"],
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="6"],
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="7"],
+#deployment-renewal-dialog .deployment-plan-grid[data-plan-count="8"] { --dr-plan-cols: 4; }
+
+/* 普通套餐卡：冷白哑光 */
+#deployment-renewal-dialog .deployment-plan-card {
+    position: relative; display: flex; flex-direction: column;
+    min-width: 0; min-block-size: 0; padding: 18px 20px;
+    border: 1px solid var(--dr-border); border-radius: 16px;
+    background: linear-gradient(180deg, var(--dr-surface-card-start), var(--dr-surface-card-end));
+    box-shadow: 0 4px 14px -4px rgba(15, 34, 57, .08), 0 1px 2px rgba(15, 34, 57, .04);
+    transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+#deployment-renewal-dialog .deployment-plan-card:hover {
+    border-color: #B4CDE8; transform: translateY(-3px);
+    box-shadow: 0 16px 32px -10px rgba(15, 34, 57, .16), 0 2px 6px rgba(15, 34, 57, .05);
+}
+
+/* 主推卡：夜航深蓝 + 香槟金光边（仅由 JS 输出 .deployment-plan-card-featured 决定） */
+#deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured {
+    transform: translateY(-8px);
+    border: 1px solid rgba(231, 200, 138, .55);
+    background: radial-gradient(110% 75% at 82% -12%, rgba(126, 200, 255, .24), transparent 62%),
+                linear-gradient(158deg, #1A3860 0%, #102542 48%, #0A192E 100%);
+    box-shadow: 0 26px 56px -18px rgba(6, 16, 32, .58), 0 0 0 1px rgba(231, 200, 138, .32), 0 0 48px -14px rgba(126, 200, 255, .28);
+    animation: deployment-featured-in 380ms ease-out both;
+}
+#deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured:hover {
+    transform: translateY(-11px);
+    box-shadow: 0 32px 64px -16px rgba(6, 16, 32, .66), 0 0 0 1px rgba(231, 200, 138, .45), 0 0 56px -12px rgba(126, 200, 255, .34);
+}
+#deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+    border-radius: 16px 16px 0 0; pointer-events: none;
+    background: linear-gradient(90deg, transparent, rgba(243, 223, 182, .92) 22%, rgba(243, 223, 182, .92) 78%, transparent);
+}
+@keyframes deployment-featured-in {
+    from { opacity: 0; transform: translateY(-2px); }
+    to { opacity: 1; transform: translateY(-8px); }
+}
+
+/* 卡片几何：head → price → term → metrics → 分隔线 → features → CTA，卡内无滚动 */
+#deployment-renewal-dialog .deployment-plan-card-head {
+    display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+    min-block-size: 22px;
+}
+#deployment-renewal-dialog .deployment-plan-name {
+    min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+    overflow: hidden; overflow-wrap: anywhere;
+    color: var(--dr-ink); font-size: 15px; line-height: 1.4; font-weight: 700;
+}
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-name { color: #F4F8FF; }
+#deployment-renewal-dialog .deployment-plan-badge {
+    flex: 0 0 auto; padding: 4px 9px; border-radius: 999px;
+    background: linear-gradient(135deg, rgba(243, 223, 182, .22), rgba(231, 200, 138, .10));
+    border: 1px solid rgba(243, 223, 182, .50); color: var(--dr-gold-price);
+    font-size: 11px; line-height: 1.2; font-weight: 700; white-space: nowrap;
+}
+#deployment-renewal-dialog .deployment-plan-price {
+    display: block; margin-block-start: 10px; color: var(--dr-ink);
+    font-size: 40px; line-height: 1.1; font-weight: 700; letter-spacing: -.035em;
+    font-variant-numeric: tabular-nums;
+}
+#deployment-renewal-dialog .deployment-plan-price::first-letter {
+    font-size: 20px; font-weight: 600; vertical-align: top; line-height: 1.6; margin-inline-end: 2px;
+}
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-price { color: var(--dr-gold-price); }
+#deployment-renewal-dialog .deployment-plan-term {
+    display: block; margin-block-start: 3px; color: var(--dr-ink-muted);
+    font-size: 12.5px; line-height: 1.45; font-weight: 400;
+}
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-term { color: var(--dr-ink-dark); }
+#deployment-renewal-dialog .deployment-plan-metrics {
+    display: grid; gap: 3px; margin-block-start: 8px; font-size: 12px; line-height: 1.45;
+}
+#deployment-renewal-dialog .deployment-plan-daily { color: var(--dr-blue-ink); font-weight: 700; }
+#deployment-renewal-dialog .deployment-plan-saving { color: var(--dr-ink-secondary); font-weight: 500; }
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-daily { color: var(--dr-gold-light); }
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-saving { color: var(--dr-ink-dark); }
+#deployment-renewal-dialog .deployment-plan-features {
+    flex: 1 1 auto; align-content: start; display: grid; gap: 6px;
+    margin: 12px 0 14px; padding: 12px 0 0;
+    border-top: 1px solid var(--dr-divider); list-style: none;
+}
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-features { border-top-color: rgba(180, 199, 223, .24); }
+#deployment-renewal-dialog .deployment-plan-feature {
+    display: grid; grid-template-columns: 14px minmax(0, 1fr); align-items: start; gap: 6px;
+    min-width: 0; color: var(--dr-ink-footer); font-size: 12.5px; line-height: 1.45; font-weight: 400;
+}
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-feature { color: var(--dr-ink-dark); }
+#deployment-renewal-dialog .deployment-plan-feature .layui-icon {
+    margin-block-start: 1px; color: var(--dr-blue-check); font-size: 14px; line-height: 1.4; font-weight: 700;
+}
+#deployment-renewal-dialog .deployment-plan-card-featured .deployment-plan-feature .layui-icon { color: var(--dr-gold); }
+#deployment-renewal-dialog .deployment-plan-description { color: var(--dr-ink-secondary); font-size: 12.5px; }
+
+/* CTA：普通浅冰蓝描边 / 主推唯一香槟金实心，彻底覆盖 layui 蓝青渐变 */
+#deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy.layui-btn {
+    position: relative; overflow: hidden;
+    display: inline-block; inline-size: 100%; margin: 0; margin-block-start: auto !important;
+    height: 40px; line-height: 38px; padding: 0 14px;
+    background: linear-gradient(180deg, #F6FAFF, #EDF4FC) !important;
+    border: 1px solid var(--dr-border-strong) !important;
+    border-radius: 10px !important;
+    box-shadow: none; color: var(--dr-blue-ink) !important;
+    font-size: 14px; font-weight: 650; opacity: 1; filter: none;
+}
+#deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy.layui-btn:hover:not(:disabled):not([data-busy="true"]) {
+    background: linear-gradient(180deg, #FFFFFF, #F3F8FF) !important;
+    border-color: #4D709A !important; color: var(--dr-blue-ink) !important; opacity: 1;
+}
+#deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn {
+    background: linear-gradient(135deg, #F5E0B0 0%, #E7C88A 52%, #D7AE66 100%) !important;
+    border: 1px solid rgba(243, 223, 182, .72) !important;
+    box-shadow: 0 8px 20px -6px rgba(231, 200, 138, .42);
+    color: var(--dr-gold-ink) !important;
+}
+#deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(105deg, transparent 22%, rgba(255, 255, 255, .52) 50%, transparent 78%);
+    transform: translateX(-125%);
+}
+#deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn:hover:not(:disabled)::after,
+#deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn[data-busy="true"]::after {
+    animation: deployment-gold-sweep 420ms ease-out 1;
+}
+#deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn[data-busy="true"]::after {
+    animation: deployment-gold-sweep 1.8s ease-in-out infinite;
+}
+@keyframes deployment-gold-sweep {
+    from { transform: translateX(-125%); }
+    to { transform: translateX(125%); }
+}
+
+/* 禁用 / 不可购买：剥离全部金色材质 */
+#deployment-renewal-dialog[data-can-purchase="false"] .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn,
+#deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy.layui-btn:disabled,
+#deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy.layui-btn:disabled:hover {
+    background: var(--dr-surface-disabled) !important;
+    border: 1px solid #CBD8E8 !important;
+    box-shadow: none !important;
+    color: #4A607D !important;
+    opacity: 1; filter: none; cursor: not-allowed;
+}
+#deployment-renewal-dialog[data-can-purchase="false"] .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn::after { display: none; }
+#deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy[data-busy="true"] { cursor: progress; }
+#deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy[data-busy="true"]:not(.deployment-trial-buy) {
+    color: var(--dr-blue-ink) !important;
+}
+#deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy[data-busy="true"] {
+    color: var(--dr-gold-ink) !important;
+}
+
+/* 分表面焦点环：覆盖 #1677FF */
+#deployment-renewal-dialog .deployment-plan-card-featured :focus-visible { outline: 2px solid var(--dr-focus-dark); outline-offset: 3px; }
+#deployment-renewal-dialog .deployment-plan-card-featured button.deployment-plan-buy.layui-btn:not(:disabled):focus-visible {
+    outline: 2px solid var(--dr-focus-gold); outline-offset: 3px;
+}
+
+/* 骨架屏：3 张冷白哑光卡 + 金→冰蓝 1px 发丝线 + 1.4s shimmer */
+#deployment-renewal-dialog .deployment-plans-loading {
+    grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px; margin: 0; padding: 0; min-block-size: 300px;
+}
+#deployment-renewal-dialog .deployment-plan-skeleton {
+    position: relative; overflow: hidden; min-block-size: 300px; padding: 18px 20px;
+    border: 1px solid var(--dr-border); border-radius: 16px;
+    background: linear-gradient(180deg, var(--dr-surface-card-start), var(--dr-surface-card-end));
+    box-shadow: 0 4px 14px -4px rgba(15, 34, 57, .08);
+    display: flex; flex-direction: column; gap: 12px;
+}
+#deployment-renewal-dialog .deployment-plan-skeleton::before {
+    content: ""; position: absolute; top: 0; left: 12px; right: 12px; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(231, 200, 138, .85) 25%, rgba(126, 200, 255, .75) 75%, transparent);
+}
+#deployment-renewal-dialog .deployment-plan-skeleton::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(100deg, transparent 18%, rgba(248, 251, 255, .96) 50%, transparent 82%);
+    transform: translateX(-100%); animation: deployment-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes deployment-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+#deployment-renewal-dialog .deployment-skeleton-bar { block-size: 12px; border-radius: 6px; background: #EEF4FB; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-head { inline-size: 58%; block-size: 16px; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-price { inline-size: 72%; block-size: 36px; margin-block-start: 6px; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-term { inline-size: 44%; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-rule { inline-size: 100%; block-size: 1px; margin-block-start: 10px; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-line { inline-size: 88%; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-line.short { inline-size: 64%; }
+#deployment-renewal-dialog .deployment-skeleton-bar.is-cta { inline-size: 100%; block-size: 40px; border-radius: 10px; margin-block-start: auto; }
+
+/* 体验套餐横条：虚线中性、无实心按钮与徽章 */
+#deployment-renewal-dialog .deployment-renewal-trials { display: grid; gap: 10px; margin-block-start: 14px; }
+#deployment-renewal-dialog .deployment-renewal-trials[hidden] { display: none; }
+#deployment-renewal-dialog .deployment-renewal-trial-card {
+    box-sizing: border-box;
+    display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 14px;
+    block-size: 52px; padding: 0 16px;
+    border: 1px dashed #CBD9E9; border-radius: 12px;
+    background: var(--dr-surface-band);
+}
+#deployment-renewal-dialog .deployment-trial-info { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+#deployment-renewal-dialog .deployment-trial-badge {
+    flex: 0 0 auto; padding: 3px 8px; border: 1px solid #C9D6E6; border-radius: 999px;
+    background: #E4EBF4; color: var(--dr-ink-footer);
+    font-size: 11px; line-height: 1.2; font-weight: 600; white-space: nowrap;
+}
+#deployment-renewal-dialog .deployment-trial-info .deployment-plan-name { color: var(--dr-ink); font-size: 13px; }
+#deployment-renewal-dialog .deployment-trial-info .deployment-plan-term { margin: 0; color: var(--dr-ink-muted); font-size: 12px; }
+#deployment-renewal-dialog .deployment-trial-price {
+    display: inline-block; margin: 0; color: var(--dr-ink);
+    font-size: 16px; line-height: 1.3; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+#deployment-renewal-dialog .deployment-trial-price::first-letter { font-size: 12px; font-weight: 600; }
+#deployment-renewal-dialog .deployment-renewal-trials button.deployment-plan-buy.deployment-trial-buy.layui-btn {
+    inline-size: auto; min-inline-size: 100px; height: 36px; line-height: 34px; padding: 0 10px;
+    margin-block-start: 0 !important; overflow: visible;
+    background: transparent !important; border: 1px solid transparent !important;
+    box-shadow: none; border-radius: 8px !important;
+    color: var(--dr-blue-ink) !important; font-size: 12.5px; font-weight: 650;
+}
+#deployment-renewal-dialog .deployment-renewal-trials button.deployment-plan-buy.deployment-trial-buy.layui-btn:hover:not(:disabled) {
+    background: #DCEAF9 !important; border-color: #C6D9EE !important; color: var(--dr-blue-ink) !important;
+}
+
+/* 单条状态带：进度 / 中性 / 真实失败 */
+#deployment-renewal-dialog .deployment-renewal-error,
+#deployment-renewal-dialog .deployment-renewal-progress {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    margin: 14px 0 0; padding: 10px 14px; border: 1px solid; border-radius: 10px;
+    font-size: 12.5px; font-weight: 500; line-height: 1.5;
+}
+#deployment-renewal-dialog .deployment-renewal-error[hidden],
+#deployment-renewal-dialog .deployment-renewal-progress[hidden] { display: none; }
+#deployment-renewal-dialog .deployment-renewal-progress {
+    background: var(--dr-progress-bg); border-color: var(--dr-progress-border); color: var(--dr-progress-ink);
+}
+#deployment-renewal-dialog .deployment-renewal-progress::before {
+    content: ""; inline-size: 7px; block-size: 7px; border-radius: 50%;
+    background: var(--dr-amber-dot); flex: 0 0 auto;
+}
+#deployment-renewal-dialog .deployment-renewal-progress .layui-icon { display: none; }
+#deployment-renewal-dialog .deployment-renewal-progress[data-tone="success"] { color: var(--dr-focus-light); }
+#deployment-renewal-dialog .deployment-renewal-progress[data-tone="success"]::before { display: none; }
+#deployment-renewal-dialog .deployment-renewal-progress[data-tone="success"] .layui-icon { display: inline; color: #C59A4E; font-size: 14px; }
+#deployment-renewal-dialog .deployment-renewal-error[data-tone="neutral"] {
+    background: var(--dr-surface-band); border-color: #CBD9E9; color: var(--dr-ink-footer);
+}
+#deployment-renewal-dialog .deployment-renewal-error[data-tone="error"] {
+    background: var(--dr-error-bg); border-color: var(--dr-error-border); color: var(--dr-error-ink);
+}
+#deployment-renewal-dialog .deployment-renewal-progress-actions { display: inline-flex; flex-wrap: wrap; gap: 6px; margin-inline-start: auto; }
+#deployment-renewal-dialog .deployment-renewal-progress-actions[hidden] { display: none; }
+#deployment-renewal-dialog .deployment-renewal-inline-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 30px; line-height: 1; padding: 0 10px;
+    border: 1px solid #C6D9EE; border-radius: 7px; background: #FFFFFF;
+    color: var(--dr-blue-ink); font-family: inherit;
+    font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+#deployment-renewal-dialog .deployment-renewal-inline-btn[hidden] { display: none; }
+#deployment-renewal-dialog .deployment-renewal-inline-btn:hover:not(:disabled) { border-color: var(--dr-blue-ink); background: #F6FAFF; }
+#deployment-renewal-dialog .deployment-renewal-inline-btn:disabled { cursor: progress; opacity: .65; }
+#deployment-renewal-dialog .deployment-renewal > .deployment-actions { display: flex; margin: 12px 0 0; gap: 8px; }
+#deployment-renewal-dialog .deployment-renewal > .deployment-actions[hidden] { display: none; }
+#deployment-renewal-dialog .deployment-renewal > .deployment-actions button.layui-btn.layui-btn-primary {
+    height: 32px; line-height: 30px; padding: 0 12px;
+    background: #FFFFFF !important; border: 1px solid #C6D9EE !important; border-radius: 8px !important;
+    color: var(--dr-blue-ink) !important; font-size: 12.5px; font-weight: 600; opacity: 1; filter: none;
+    box-shadow: none;
+}
+
+/* 底栏 */
+#deployment-renewal-dialog > form:last-child {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    margin: 0; padding: 12px 34px;
+    background: #EEF4FB; border-top: 1px solid #DCE6F2; flex: 0 0 auto;
+}
+#deployment-renewal-dialog .deployment-renewal-footer-note {
+    color: var(--dr-ink-footer); font-size: 12.5px; line-height: 1.5;
+}
+#deployment-renewal-dialog > form:last-child button.layui-btn.layui-btn-primary {
+    flex: 0 0 auto; height: 34px; line-height: 32px; padding: 0 14px;
+    background: transparent !important; border: 1px solid #C9D6E6 !important;
+    border-radius: 9px !important; color: var(--dr-ink-footer) !important;
+    font-size: 12.5px; font-weight: 500; opacity: 1; filter: none; box-shadow: none;
+}
+#deployment-renewal-dialog > form:last-child button.layui-btn.layui-btn-primary:hover:not(:disabled) {
+    background: #FFFFFF !important; border-color: #B4CDE8 !important;
+    color: var(--dr-ink) !important; opacity: 1;
+}
+
+/* 只读提示条上的安静文字入口 & 页面级支付进度条（非弹窗作用域） */
+.deployment-notice .deployment-status-actions { display: inline-flex; flex-wrap: wrap; gap: 10px; margin-inline-start: 10px; }
+.deployment-status-link {
+    border: 0; padding: 0; background: transparent; color: #0F5BD8;
+    font-family: inherit; font-size: 12.5px; font-weight: 600;
+    text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.deployment-status-link:hover { color: #0B49B5; }
+.deployment-status-link[hidden] { display: none; }
+.deployment-payment-progress:not([hidden]) {
+    position: fixed; inset-block-end: 1rem; inset-inline: auto 1rem; z-index: 1010;
+    display: flex; align-items: center; flex-wrap: wrap; gap: 10px;
+    max-inline-size: min(32rem, calc(100vw - 2rem)); padding: 10px 14px;
+    border: 1px solid #BFD9FF; border-radius: 8px; background: #EEF6FF; color: #0F4FA8;
+    font-size: 12.5px; font-weight: 500; font-variant-numeric: tabular-nums;
+}
+.deployment-payment-progress-actions { display: inline-flex; gap: 6px; margin-inline-start: auto; }
+.deployment-payment-progress-actions .layui-icon { color: #1677FF; }
+.deployment-renewal-inline-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 30px; line-height: 1; padding: 0 10px;
+    border: 1px solid #C6D9EE; border-radius: 7px; background: #FFFFFF;
+    color: #123A6B; font-family: inherit; font-size: 12px; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+}
+.deployment-renewal-inline-btn[hidden] { display: none; }
+.deployment-renewal-inline-btn:hover:not(:disabled) { border-color: #123A6B; }
+
+/* 响应式：不重排 DOM、不用 order */
+@media (min-width: 1040px) {
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] { --dr-plan-cols: 4; }
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] .deployment-plan-price { font-size: 34px; }
+}
+@media (min-width: 960px) and (max-width: 1039px) {
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"],
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="5"],
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="6"],
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="7"],
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="8"] { --dr-plan-cols: 4; }
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] .deployment-plan-price { font-size: 32px; }
+}
+@media (min-width: 640px) and (max-width: 959px) {
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count],
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] { --dr-plan-cols: 2; }
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] .deployment-plan-price { font-size: 36px; }
+    #deployment-renewal-dialog .deployment-plans-loading { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 639px) {
+    #deployment-renewal-dialog .deployment-dialog-heading { padding: 18px 18px 16px; gap: 10px; flex-direction: column; }
+    #deployment-renewal-dialog .deployment-dialog-heading h2 { font-size: 24px; }
+    #deployment-renewal-dialog .deployment-renewal-promise { gap: 4px 12px; margin-block-start: 10px; }
+    #deployment-renewal-dialog .deployment-renewal { padding: 14px 18px 14px; }
+    #deployment-renewal-dialog .deployment-renewal-heading { flex-direction: column; align-items: flex-start; gap: 4px; }
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count],
+    #deployment-renewal-dialog .deployment-plan-grid[data-plan-count="4"] { --dr-plan-cols: 1; }
+    #deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured { transform: none; animation: none; }
+    #deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured:hover { transform: translateY(-2px); }
+    #deployment-renewal-dialog .deployment-plan-grid .deployment-plan-card-featured button.deployment-plan-buy.layui-btn { animation: none; }
+    #deployment-renewal-dialog .deployment-plans-loading { grid-template-columns: 1fr; min-block-size: 300px; }
+    #deployment-renewal-dialog .deployment-plan-skeleton:nth-child(n+2) { display: none; }
+    #deployment-renewal-dialog .deployment-renewal-trial-card { grid-template-columns: 1fr; block-size: auto; gap: 8px; padding: 12px 14px; }
+    #deployment-renewal-dialog .deployment-renewal-trials button.deployment-plan-buy.deployment-trial-buy.layui-btn { inline-size: 100%; height: 44px; line-height: 42px; }
+    #deployment-renewal-dialog .deployment-plan-grid button.deployment-plan-buy.layui-btn { height: 44px; line-height: 42px; }
+    #deployment-renewal-dialog .deployment-renewal-inline-btn,
+    #deployment-renewal-dialog .deployment-renewal > .deployment-actions button.layui-btn.layui-btn-primary { min-height: 44px; }
+    #deployment-renewal-dialog > form:last-child { padding: 12px 18px; }
+    #deployment-renewal-dialog > form:last-child button.layui-btn.layui-btn-primary { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    #deployment-renewal-dialog *, #deployment-renewal-dialog *::before, #deployment-renewal-dialog *::after {
+        transition: none !important; animation: none !important; scroll-behavior: auto !important;
+    }
+    #deployment-renewal-dialog .deployment-plan-card:hover { transform: none; }
+    #deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured,
+    #deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured:hover { transform: none; }
+}
+@media (forced-colors: active) {
+    #deployment-renewal-dialog,
+    #deployment-renewal-dialog .deployment-plan-card,
+    #deployment-renewal-dialog .deployment-plan-badge,
+    #deployment-renewal-dialog .deployment-trial-badge,
+    #deployment-renewal-dialog .deployment-dialog-status,
+    #deployment-renewal-dialog .deployment-renewal-error,
+    #deployment-renewal-dialog .deployment-renewal-progress {
+        border: 1px solid CanvasText; forced-color-adjust: auto;
+    }
+    #deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured { border: 2px solid Highlight; }
+    #deployment-renewal-dialog .deployment-plan-card.deployment-plan-card-featured::before { background: Highlight; }
+    #deployment-renewal-dialog button.layui-btn { border: 2px solid ButtonText !important; }
+}

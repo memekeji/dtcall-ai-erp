@@ -31,6 +31,10 @@
         {% include 'config/deployment_terms.html' %}
         {% if forced_off %}<p role="status">{% if env_disabled %}已由 TELEMETRY_DISABLED 强制关闭。{% else %}已由命令行强制关闭。{% endif %}</p>{% endif %}
         {% if delete_pending %}<p role="status">官网统计数据待清除，恢复联网后自动重试。</p>{% endif %}
+        <dl class="deployment-sync" data-deployment-sync hidden>
+            <dt>上次统计上报</dt><dd data-sync-reported>—</dd>
+            <dt>最近同步异常</dt><dd data-sync-error>—</dd>
+        </dl>
         <form method="post" class="deployment-actions">
             {% csrf_token %}
             <input type="hidden" name="consent_version" value="{{ consent_version }}">
