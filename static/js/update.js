@@ -367,6 +367,9 @@
     msg += '本次升级将从官网获取发布包，更新过程中服务可能短暂不可用。\n';
     msg += '确认继续？';
     if (!confirm(msg)) return;
+    // Treat an explicit confirmation as acknowledgement of this release too.
+    // This prevents the automatic top prompt from reopening on the next silent check.
+    rememberAutomaticPrompt();
     executeUpdate();
   }
 
